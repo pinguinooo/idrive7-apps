@@ -11,7 +11,8 @@
       "python": "kit/tools/build.py",
       "args": ["{id}"],
       "sdk": "oap-sdk",
-      "output": "dist/{id}@{version}.tgz"
+      "output": "dist/{id}@{version}.tgz",
+      "shared": ["kit"]
     }
   },
   "components": [
@@ -27,8 +28,11 @@
         "python": "apps/ridetube_plus/src/kit/tools/build.py",
         "args": ["{id}"],
         "sdk": "apps/ridetube_plus/src/oap-sdk",
-        "output": "apps/ridetube_plus/src/dist/{id}@{version}.tgz"
+        "output": "apps/ridetube_plus/src/dist/{id}@{version}.tgz",
+        "shared": ["apps/ridetube_plus/src"]
       }
-    }
+    },
+    { "id": "jap-ridetube-d", "kind": "tool", "path": "native/jap-ridetube-d" },
+    { "id": "jap-node22", "kind": "tool", "path": "native/jap-node22" }
   ]
 }

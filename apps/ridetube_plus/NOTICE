@@ -17,4 +17,25 @@ Parts of src/ come from others under their own licences, all listed in src/THIRD
 app kit, MIT, src/kit/LICENSE, and the fonts, OFL and Ubuntu Font Licence). The files in this folder outside src/ (README.md, NOTICE,
 store.json, icon.png, drawn from kit/icons/ridetube_plus.svg) are offered under GPL-3.0-or-later as well.
 
+The two Store tools RideTube Plus installs with it are in the repo's native/ folder:
+
+- native/jap-ridetube-d, RideTube's service 0.5.8, GPL-3.0-or-later (its LICENSE and THIRD_PARTY_LICENSES ship in
+  it): every file as src/native/jap-ridetube-d (upstream fbd8953, unchanged by the fork) lists it, oapgen.js being
+  src/kit/tools/oapgen/gen.js; its component.json is the tree's with each file's "from" set to its place in the kit.
+  ytdec (sha256 8c42bc7cd6f9b99f3523014bfcb7d50e387c3dc04ec440897a545784daee20c1) and ytdlp.pyz (sha256
+  421315a930d6166ee8f4fb582d0e2d1d20281309f2ef162b6a79c7de0995c88b) are the files of RideTube's published
+  jap-ridetube-d 0.5.7 kit (release "catalog", asset jap-ridetube-d@0.5.7.tgz, sha256
+  67d126522f972ae5c0f3dd9fcc8d69b2efdd93913d83fd9da4440a7ea62ab728), built at upstream
+  6e7209f242104726a9e6ecacb81a37e443c51a3f, whose src/native/ytdec and tools/build_pyz.sh are the same as here.
+  ytdec's complete source, with its build files, is src/native/ytdec (GPL-3.0-or-later; the Intel Media SDK headers
+  in it are MIT). ytdlp.pyz is yt-dlp 2026.10.26's official zipapp, precompiled for Python 3.12 (Unlicense; it carries
+  yt-dlp-ejs, Unlicense AND MIT AND ISC, notices inside), as src/THIRD_PARTY_LICENSES says.
+- native/jap-node22, Node.js 22.23.4: node.xz is xz-packed bin/node of RideTube's jap-node22 22.23.4 kit, which is
+  nodejs.org's unofficial-builds node-v22.23.4-linux-x64-glibc-217 (tar.xz sha256
+  021b9ef3861926d32d0323c24a554c29f26d95895bfc56f5fdc3c2be7d062aa5, in that release's SHASUMS256.txt) with its ELF
+  loader set to /lib/ld-linux-x86-64.so.2 and nothing else changed (sha256
+  8aacb15e7d149fdbfa73f6ec91641dcd1c479eb62dca4a5db9cd8f70bd6df02e). Node.js is MIT; its LICENSE, with the licences
+  of everything built into it (OpenSSL, ICU, V8, libuv and others), ships in the kit. unpack.js and check.sh there
+  are offered under GPL-3.0-or-later as well.
+
 RideTube Plus is unofficial and not affiliated with, endorsed by or sponsored by any video platform.

@@ -23,23 +23,47 @@ parked test steps in `src/docs/CAR-DAY-SAFETY.md`).
 
 ## Install
 
-RideTube Plus keeps RideTube's app id, `jap_ridetube`: RideTube's service `jap-ridetube-d` answers only that id.
-App ids are global on the car, so RideTube Plus takes the RideTube app's place and uses RideTube's service and tools.
+One install, from this source alone; RideTube's own source is not needed.
 
-1. In the Store: Settings, **Add source** `JustAnotherPU/ridetube`, follow **Releases**, and install **RideTube**.
-   The Store adds its service `jap-ridetube-d`, `jap-node22` and the renderer and tools they need. Check that a
-   video plays.
-2. Store, RideTube, **Remove**. Keep `jap-ridetube-d` and `jap-node22`.
-3. Add this repo as a source (the repo's README, "Install an app"). RideTube Plus is listed as
-   `jap_ridetube@<this source>`, version 0.6.71. While RideTube's own app is installed it shows
-   `jap_ridetube is already installed from ...` and does not install.
-4. Install **RideTube Plus**. The head unit builds it from `src/` with its own oap-sdk.
+1. Add this repo as a source (the repo's README, "Install an app").
+2. Pick **RideTube Plus** (version 0.6.71), Install. The Store installs what it needs first, from this source:
+   **Node.js 22** (`jap-node22`, unpacked on the unit as it installs), then the **RideTube service**
+   (`jap-ridetube-d` 0.5.8), then the app, which the head unit builds from `src/` with its own oap-sdk. The
+   renderer, the controller gate, `mgu-deploy` and `mgu-python` come from the Store's own and its default
+   `cauliflowermossgrape/idrive7-apps` source, as for every app here (keep those sources).
+3. If the Store shows the RideTube service as pending, restart the head unit (Store, Restart head unit): a new
+   tool's service starts once the unit's restart list has it, which the unit reads when it starts.
 
 The Store lists it as RideTube Plus; on the car the app keeps the fork's own title and tile
-(`src/apps/jap_ridetube/app.json` and `icon.png`). Updates come from this repo's `main` only.
+(`src/apps/jap_ridetube/app.json` and `icon.png`). Updates come from this repo's `main` only. To uninstall
+everything, sign out in the app first (`src/README.md`, "Uninstall"), then remove the app, `jap-ridetube-d` and
+`jap-node22`.
 
-Back to RideTube: remove RideTube Plus, then install RideTube from its source. To uninstall everything, sign out in
-the app first (`src/README.md`, "Uninstall"), then remove the app, `jap-ridetube-d` and `jap-node22`.
+## Beside RideTube
+
+RideTube Plus keeps RideTube's ids: the app `jap_ridetube` (the only app id RideTube's service answers),
+`jap-ridetube-d` and `jap-node22`. Ids are global on the car and the Store installs one component of an id at a
+time, updated only from the source it came from, so the two can never run side by side (two services would fight
+over `/run/jap-ridetube-d/ctl.sock` and the car's media player). With both sources added:
+
+| Installed | What the Store does |
+|---|---|
+| nothing | installs all three from this source |
+| RideTube (app, service, Node) | lists this source's three as `<id>@<this source>`, refused: `jap_ridetube is already installed from ...` |
+| RideTube's service 0.5.7, its app removed | refuses RideTube Plus: `needs jap-ridetube-d 0.5.8 or newer, which no source has` (only the service's own source may update it, and it has 0.5.7). Remove the RideTube service, then install |
+| RideTube's Node.js 22 only | installs the service and the app from here and uses that Node.js 22 (the same program) |
+| RideTube Plus | lists RideTube's rows as `<id>@<RideTube's source>`, refused. Back to RideTube: remove RideTube Plus and its service, then install RideTube |
+
+## What gets installed
+
+| Part (repo path) | Version | What it is |
+|---|---|---|
+| `apps/ridetube_plus/src` (the app) | 0.6.71 | the fork at `e3815a7` (`NOTICE`) |
+| `native/jap-ridetube-d` | 0.5.8 | RideTube's service at upstream `fbd8953`, the fork's base: its files as the tree has them, its two programs (`ytdec`, `ytdlp.pyz`) from RideTube's published 0.5.7 kit, built from the same sources. RideTube has not published 0.5.8 itself yet |
+| `native/jap-node22` | 22.23.4 | `bin/node` of RideTube's own jap-node22, byte for byte, packed as `node.xz` (the 137 MB program is over GitHub's 100 MB file limit); its `activate` unpacks it with mgu-python's lzma and checks the size and sha256 before it moves it into place |
+
+A first install downloads about 50 MB from this repo, 56 MB at most (the app's folder, the service's folder,
+Node's 32 MB); RideTube's own three come to 61 MB.
 
 ## How this folder works
 
@@ -53,12 +77,37 @@ the app first (`src/README.md`, "Uninstall"), then remove the app, `jap-ridetube
 `mgu-repo.json` lists it as a component of its own (the `apps/*` pattern excludes this folder): built by
 `src/kit/tools/build.py jap_ridetube` with the oap-sdk the Store makes in `src/oap-sdk`, which leaves
 `src/dist/jap_ridetube@<version>.tgz`; it requires `jap-ridetube-d` 0.5.8, `mgu-render` 0.6.11 and `mgu-inputgate`
-1.0.0, as RideTube's own catalog does. The folder is not named `jap_ridetube` on purpose: the Store builds an app
-whose folder is named for its id under another id (`jap_ridetube2`) beside another source's app of that id, and the
-service refuses that one. `test/ridetube_plus` checks all of this; `tools/check.sh` checks the app and its kit
+1.0.0. Its `build.shared` names its own `src/`, so an install downloads this folder only, not the whole repo. The
+folder is not named `jap_ridetube` on purpose: the Store builds an app whose folder is named for its id under
+another id (`jap_ridetube2`) beside another source's app of that id, and the service refuses that one.
+
+The service and Node.js 22 are two more `components`, tools at `native/jap-ridetube-d` and `native/jap-node22`
+(outside this folder, so the app's install does not download them). A repo-tree tool has no build step: its folder
+holds its `component.json` and every file it installs, and the Store packs them on the unit. The service's
+`component.json` is `src/native/jap-ridetube-d/component.json` with each file's `from` set to the file's place in
+the kit; `tools/ridetube-plus-sync.js` writes it and copies the files. `test/ridetube_plus` checks all of this,
+and unpacks `node.xz` the way the unit does; `tools/check.sh` checks the app, its kit and the tools' Node 8 code
 under Node 8. The fork's own tests (Node 18 or newer, Python 3.12, ffmpeg) are in `src/` (`src/README.md`, "Build and
 test on a computer").
 
-To update: replace `src/` with the fork's new tree
-(`git -C <fork> archive <commit> -- . ':(exclude)kit/tools/.font-cache' | tar -x -C src`), set `store.json`'s version
-to the app's, put the new commit in `NOTICE`, and run `tools/check.sh`.
+## To update
+
+From the repo root, for a new fork commit (the typing and text-to-speech update, for example):
+
+1. `rm -rf apps/ridetube_plus/src && mkdir apps/ridetube_plus/src && git -C <fork> archive <commit> -- .
+   ':(exclude)kit/tools/.font-cache' | tar -x -C apps/ridetube_plus/src`
+2. Set `store.json`'s `version` to `src/apps/jap_ridetube/app.json`'s (a car updates an app only to a higher
+   version), and put the new commit and what changed in `NOTICE`.
+3. `node tools/ridetube-plus-sync.js --write`: the service kit follows the tree. If the fork changed the service
+   (`src/native/jap-ridetube-d`), give it a new version in its `component.json` in the fork first, and set
+   `mgu-repo.json`'s `jap-ridetube-d` requirement to it.
+4. If `tools/check.sh` says `src/native/ytdec` or `build_pyz.sh` changed since `ytdec` or `ytdlp.pyz` was built:
+   build them again (`cd src/native/ytdec && make target`, Docker; `sh src/native/jap-ridetube-d/tools/build_pyz.sh`,
+   Python 3.12), copy `src/native/ytdec/build/target/ytdec` and `src/native/jap-ridetube-d/build/ytdlp.pyz` to
+   `native/jap-ridetube-d/`, and pin their sha256 and sources in `test/ridetube_plus/tools.test.js` (`BUILT`).
+5. `NODE=<node 8> tools/check.sh`, commit.
+
+Node.js 22 changes only with RideTube's: when its `jap-ridetube-d` requires a newer `jap-node22`, take that kit's
+`files/bin/node` (RideTube's or `JustAnotherPU/mgu-apps`' `catalog` release), pack it with
+`xz -T1 --x86 --lzma2=preset=6e -c bin/node > native/jap-node22/node.xz` (XZ Utils 5.4.5 made this one), and set the
+version, `SIZE` and `SHA256` in `native/jap-node22/unpack.js` and `check.sh`, and the pins in the test.
