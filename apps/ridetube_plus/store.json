@@ -1,0 +1,6 @@
+{
+  "id": "jap_ridetube",
+  "version": "0.6.71",
+  "title": "RideTube Plus",
+  "description": "Online video for iDrive 7: RideTube 0.6.7 (JustAnotherPU/ridetube, GPL-3.0-or-later) with a Picture while driving setting, on by default (off: the picture only in P at 0 km/h), a dark look and a no-internet note. Video the driver can see while moving is illegal in many places. Needs RideTube's tools: install RideTube from JustAnotherPU/ridetube, remove only the RideTube app (keep jap-ridetube-d and jap-node22), then install this. Unofficial, not affiliated with any video site."
+}

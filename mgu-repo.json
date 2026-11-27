@@ -3,7 +3,7 @@
   "apps": {
     "path": "apps/*",
     "manifest": "app.json",
-    "exclude": ["_template"],
+    "exclude": ["_template", "ridetube_plus"],
     "icon": "icon.png",
     "mguHmi": ["ID7"],
     "requires": { "idrive7-renderd": "2.1.7", "mgu-inputgate": "1.0.0" },
@@ -13,5 +13,22 @@
       "sdk": "oap-sdk",
       "output": "dist/{id}@{version}.tgz"
     }
-  }
+  },
+  "components": [
+    {
+      "id": "jap_ridetube",
+      "kind": "app",
+      "path": "apps/ridetube_plus",
+      "manifest": "store.json",
+      "icon": "icon.png",
+      "mguHmi": ["ID7"],
+      "requires": { "jap-ridetube-d": "0.5.8", "mgu-render": "0.6.11", "mgu-inputgate": "1.0.0" },
+      "build": {
+        "python": "apps/ridetube_plus/src/kit/tools/build.py",
+        "args": ["{id}"],
+        "sdk": "apps/ridetube_plus/src/oap-sdk",
+        "output": "apps/ridetube_plus/src/dist/{id}@{version}.tgz"
+      }
+    }
+  ]
 }

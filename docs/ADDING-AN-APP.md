@@ -66,6 +66,15 @@ app needs different tools, add its folder to `exclude` and give it its own entry
 `mgu-repo.json` (`id`, `kind: "app"`, `path`, `manifest`, `icon`, `mguHmi`, `requires`, and the same `build` as the
 pattern). Checked with the Store's own repo reader.
 
+## An app that keeps another source's id
+
+When two sources list one id, the Store builds a repo-tree app whose folder is named for its id under another id
+(`<id>2`) so both install. An app that must keep the other source's id lives in a folder named otherwise, listed
+in `exclude`, with its own `components` entry: the Store then lists it as `<id>@<source>`, refused while the
+other source's app is installed and installed under the id itself once that app is removed. RideTube Plus does
+this (`apps/ridetube_plus`, id `jap_ridetube`, the only id RideTube's service answers); `test/ridetube_plus` keeps
+it so.
+
 ## Testing in the emulator
 
 The emulator is upstream's, not in this repo (it needs the app's own build):

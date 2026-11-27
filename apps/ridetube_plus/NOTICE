@@ -1,0 +1,20 @@
+RideTube Plus is a modified version of RideTube.
+
+RideTube: Copyright (c) 2026 JustAnotherPU, https://github.com/JustAnotherPU/ridetube, licensed under the GNU
+General Public License, version 3 or (at your option) any later version (src/LICENSE). This version is based on
+upstream commit fbd895390e56c15d42774b4ad6e34e9ad7e3b58a ("README: link the write-up", main), app 0.6.7, service
+jap-ridetube-d 0.5.8.
+
+Modified 2026-11-27 by Adam (github.com/pinguinooo) in a fork, app 0.6.71: a Picture while driving setting (on by
+default; off, the picture shows only in P at 0 km/h), a dark look drawn by the app, and a note when the car has no
+internet. src/README.md, "This fork", lists every change; changed files carry a "Modified 2026-11-27" line.
+
+src/ is that fork's whole tree at its commit e3815a7b46038b9cf578a9f31119f923c67b8d4e, as `git archive` gives it,
+with one file left out: kit/tools/.font-cache/NotoSansSC.ttf (17.7 MB, the Noto Sans SC font under the SIL Open Font
+License 1.1, a cache nothing in the build reads; it is in upstream's repository at the commit above).
+
+Parts of src/ come from others under their own licences, all listed in src/THIRD_PARTY_LICENSES (for example the
+app kit, MIT, src/kit/LICENSE, and the fonts, OFL and Ubuntu Font Licence). The files in this folder outside src/ (README.md, NOTICE,
+store.json, icon.png, drawn from kit/icons/ridetube_plus.svg) are offered under GPL-3.0-or-later as well.
+
+RideTube Plus is unofficial and not affiliated with, endorsed by or sponsored by any video platform.

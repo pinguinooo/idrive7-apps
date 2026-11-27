@@ -30,5 +30,11 @@ for app in apps/*/; do
     echo "$id: cluster_render_client.js matches idrive-apps@793da1e"
   fi
 done
+# an app built by its own kit (apps/<folder>/src: its kit/ and apps/<id>/, a components entry in mgu-repo.json):
+# the kit runtime and app files its build.py ships
+for src in apps/*/src/; do
+  [ -d "${src}kit/runtime" ] || continue
+  label=${src%/}; syntax "${src}"kit/runtime/*.js "${src}"apps/*/*.js
+done
 
 "$NODE" test/run.js
