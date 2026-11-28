@@ -1,6 +1,7 @@
 #!/bin/sh
-# Packs dist/jap-ridetube-d@<version>.tgz: ytdlp.pyz from the pinned yt-dlp release (tools/build_pyz.sh),
-# the jpeg-js decoder (tools/vendor_jpeg.sh, if missing), the tests, ytdec, then the MGU Store's packer.
+# Packs dist/jap-ridetube-d@<version>.tgz: ytdlp.pyz from the pinned yt-dlp release (tools/build_pyz.sh), build/tts
+# for Read aloud (tools/build_tts.sh: eSpeak NG and lamejs, this local fork), the jpeg-js decoder (tools/vendor_jpeg.sh,
+# if missing), the tests, ytdec, then the MGU Store's packer. Needs python3 too (build_tts.sh).
 # Usage: MGU_STORE=<a clone of the MGU Store> ./build.sh [path/to/ytdec]   (default ../ytdec/build/target/ytdec)
 # Needs curl, openssl, shasum or sha256sum, Node 22+, Python 3.12 (PYTHON=...), ffmpeg for the fetcher tests.
 set -eu
@@ -12,9 +13,11 @@ file "$ytdec" | grep -q 'ELF 64-bit.*x86-64' || { echo "build.sh: $ytdec is not 
 SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$here" log -1 --format=%ct 2>/dev/null || echo 0)}
 export SOURCE_DATE_EPOCH   # ytdlp.pyz entries and the tool kit share one timestamp
 sh "$here/tools/build_pyz.sh" "$py"
+sh "$here/tools/build_tts.sh"   # build/tts: eSpeak NG and lamejs for tts.js (Read aloud, local fork 0.5.80)
 [ -f "$here/vendor/jpeg-js/decoder.js" ] || sh "$here/tools/vendor_jpeg.sh"
 node "$here/test/test_ytd.js" >/dev/null
 node "$here/test/test_thumb.js" >/dev/null
+node "$here/test/test_tts.js" >/dev/null
 "$py" -I "$here/test/test_ytfetch.py"
 node "$here/test/test_proxy.js" >/dev/null
 "$py" -I "$here/test/test_proxy.py"

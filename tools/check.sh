@@ -36,9 +36,9 @@ for src in apps/*/src/; do
   [ -d "${src}kit/runtime" ] || continue
   label=${src%/}; syntax "${src}"kit/runtime/*.js "${src}"apps/*/*.js
 done
-# the Store tools in native/: the javascript the car runs on its Node 8 (thumb.js and vendor/ run on jap-node22)
+# the Store tools in native/: the javascript the car runs on its Node 8 (thumb.js, tts.js, tts/ and vendor/ run on jap-node22)
 files=()
-for f in native/*/*.js; do case "$f" in */thumb.js) ;; *) files+=("$f") ;; esac; done
+for f in native/*/*.js; do case "$f" in */thumb.js|*/tts.js) ;; *) files+=("$f") ;; esac; done
 if [ ${#files[@]} -gt 0 ]; then label=native; syntax "${files[@]}"; fi
 
 "$NODE" test/run.js

@@ -251,5 +251,13 @@
   "Turn on your phone's hotspot, then join it in the MGU Store: Settings, Wi-Fi": "Hotspot am Handy einschalten, dann im MGU Store verbinden: Settings, Wi-Fi",
   "Picture while driving (off: only in P)": "Bild während der Fahrt (aus: nur in P)",
   "Video the driver can see is illegal in many places (New York: VAT 375(24)).": "Video, das der Fahrer sehen kann, ist vielerorts verboten (New York: VAT 375(24)).",
-  "The app does not decide that for you.": "Die App nimmt dir diese Entscheidung nicht ab."
+  "The app does not decide that for you.": "Die App nimmt dir diese Entscheidung nicht ab.",
+  "Typing while driving (off: only in P)": "Tippen während der Fahrt (aus: nur in P)",
+  "Typing while driving is restricted in many places too.": "Tippen während der Fahrt ist vielerorts ebenfalls eingeschränkt.",
+  "Read aloud: a video's first press reads its title, the second plays it": "Vorlesen: Der erste Druck auf ein Video liest den Titel vor, der zweite spielt es ab",
+  "Press again to play": "Zum Abspielen erneut drücken",
+  "Read aloud": "Vorlesen",
+  "Read aloud needs RideTube service 0.5.80": "Vorlesen braucht den RideTube-Dienst 0.5.80",
+  "Read aloud is busy, try again": "Vorlesen ist gerade belegt, bitte erneut versuchen",
+  "Read aloud failed": "Vorlesen fehlgeschlagen"
 }

@@ -2,9 +2,10 @@
 /**
  * RideTube Plus installs on its own: this repo lists its service (native/jap-ridetube-d) and Node.js 22
  * (native/jap-node22) as Store tools, and the Store installs an app's requirements first, from the app's own source.
- * Checked here: the requirement chain, the service byte for byte from the fork's tree, its two programs pinned to the
- * sources they were built from, node.xz unpacking (on this machine's python3, as the car's mgu-python does) to the
- * program RideTube's jap-node22 ships, and a repo small enough for the Store to download whole.
+ * Checked here: the requirement chain, the service byte for byte from the fork's tree, its two programs and Read
+ * aloud's speech files pinned to the sources they were built from, node.xz unpacking (on this machine's python3, as
+ * the car's mgu-python does) to the program RideTube's jap-node22 ships, and a repo small enough for the Store to
+ * download whole.
  */
 const fs = require('fs');
 const os = require('os');
@@ -23,12 +24,23 @@ const SKIP = ['.git', 'node_modules', 'dist', 'oap-sdk', 'build', '__pycache__',
 
 // The service's two programs: RideTube's jap-ridetube-d 0.5.7 kit's (its catalog release asset, sha256 67d12652...),
 // built at upstream 6e7209f; their sources are the same at fbd8953, the fork's base. A changed source needs a new build.
+// Read aloud's files (service 0.5.80): tools/build_tts.sh's output (eSpeak NG and lamejs from their pinned npm tarballs),
+// the same bytes as the fork's own 0.5.80 package (fork 2c13c6b).
+const TTS = { source: 'apps/ridetube_plus/src/native/jap-ridetube-d/tools/build_tts.sh',
+    tree: '940dd0c779aea4e3ba4998708dd68b49324b20c4223c7a3ab8beab23631badb5' };
+const tts = (sha256) => Object.assign({ sha256 }, TTS);
 const BUILT = {
     'native/jap-ridetube-d/ytdec': { sha256: '8c42bc7cd6f9b99f3523014bfcb7d50e387c3dc04ec440897a545784daee20c1',
         source: 'apps/ridetube_plus/src/native/ytdec', tree: '77d611f74b967767b3338efd7bd1d0701628bb66e57a82bfdc5bd32dbf089502' },
     'native/jap-ridetube-d/ytdlp.pyz': { sha256: '421315a930d6166ee8f4fb582d0e2d1d20281309f2ef162b6a79c7de0995c88b',
         source: 'apps/ridetube_plus/src/native/jap-ridetube-d/tools/build_pyz.sh',
-        tree: 'ebd9ccadbd25003689cd5e33a78a0b3e2aa5469ec2c16ab3462001ab0436d358' }
+        tree: 'ebd9ccadbd25003689cd5e33a78a0b3e2aa5469ec2c16ab3462001ab0436d358' },
+    'native/jap-ridetube-d/tts/espeak-ng.mjs': tts('56a7dd76b923adb72c2807259e52ef56b10d36b1fe318c2fdfc9aceca94929cc'),
+    'native/jap-ridetube-d/tts/espeak-ng.data': tts('4157e8bd793f10f0e963c4d68a1f878e94e937d7913d8a6de7d39ae09fa36f3a'),
+    'native/jap-ridetube-d/tts/lame.min.js': tts('15d285e2587b3bdbfd18a68de6ce07cc074f7480a82c3815da2dc1c348ec6df4'),
+    'native/jap-ridetube-d/tts/COPYING.espeak-ng': tts('8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903'),
+    'native/jap-ridetube-d/tts/LICENSE.lamejs': tts('cd144ca132e3842b01f5ed2d6f3a32141e24a1cc15e115aa5f19a2294ce0a379'),
+    'native/jap-ridetube-d/tts/VERSION': tts('fed6834d9ec8163138916e3b72b29f7036d500ce630747ed99e0ebd52ef2d961')
 };
 const NODE_XZ = '4785435b9844fbb278916e14d3169ce0d0e1847b3ba26ca8c17be50aa4f06c6c';
 // RideTube's jap-node22 22.23.4 bin/node: nodejs.org unofficial-builds linux-x64-glibc-217, loader /lib/ld-linux-x86-64.so.2
@@ -119,13 +131,15 @@ module.exports = [
         ok(read(sync.KIT + '/component.json').toString('utf8') === p.manifest,
             sync.KIT + '/component.json is not the tree\'s with local files (node tools/ridetube-plus-sync.js --write)');
         p.copies.forEach((c) => ok(read(c[0]).equals(read(c[1])), c[1] + ' differs from ' + c[0] + ' (node tools/ridetube-plus-sync.js --write)'));
-        ['LICENSE', 'THIRD_PARTY_LICENSES', 'vendor/jpeg-js/LICENSE'].forEach((f) => ok(manifest('jap-ridetube-d').files.some((x) => x.path === f),
-            'the service kit must ship ' + f));
+        // GPL-3.0 (RideTube, eSpeak NG), BSD-3-Clause (jpeg-js), LGPL-3.0 (lamejs: its notice and the licence text)
+        ['LICENSE', 'THIRD_PARTY_LICENSES', 'vendor/jpeg-js/LICENSE', 'tts/COPYING.espeak-ng', 'tts/LICENSE.lamejs', 'tts/COPYING.LESSER']
+            .forEach((f) => ok(manifest('jap-ridetube-d').files.some((x) => x.path === f), 'the service kit must ship ' + f));
     }],
     ['the service\'s programs are builds of the sources in the tree', () => {
         const built = sync.plan(ROOT).built;
         ok(JSON.stringify(built) === JSON.stringify(Object.keys(BUILT)), 'the service builds ' + built.join(', ') + '; BUILT pins ' + Object.keys(BUILT).join(', '));
         built.forEach((f) => {
+            ok(fs.existsSync(path.join(ROOT, f)), f + ' is missing: the service\'s build makes it (apps/ridetube_plus/README.md, "To update")');
             ok(sha(read(f)) === BUILT[f].sha256, f + ' is not the pinned build (BUILT in this file)');
             ok(treeSha(BUILT[f].source) === BUILT[f].tree, BUILT[f].source + ' changed since ' + path.basename(f) +
                 ' was built: build it again (apps/ridetube_plus/README.md, "To update") and pin the new one here');

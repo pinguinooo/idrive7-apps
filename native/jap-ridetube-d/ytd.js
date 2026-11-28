@@ -1,5 +1,6 @@
 'use strict';
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Modified 2026-11-27 in a local fork of RideTube (Read aloud: say / hush, tts.js; version 0.5.80): README.md, This fork.
 // jap-ridetube-d daemon (RideTube): plays a video on the MGU. Audio goes through BMW's
 // MediaPlayer over SOME/IP, video through
 // ytdec, paced by the MediaPlayer clock. The app talks to it on /run/jap-ridetube-d/ctl.sock (JSON
@@ -7,6 +8,7 @@
 // 0.1.6: feed{which, items, shelves:[{title, items}]}, items carry meta (the tile's second line).
 // The car fetches (ytfetch.py), searches (InnerTube) and makes thumbs (thumb.js) itself, all as the fetch uid; playback starts while the video is still being fetched.
 // 0.5.0: downloads (library / download / remove, cache/saved/<id>): kept until removed, played with no network.
+// 0.5.80 (local fork): say{text, lang} / hush (cap say): Read aloud, the text spoken through the car's player (tts.js).
 // It never exits on its own: a stray exception is logged, audio is released, it goes idle.
 const fs = require('fs');
 const path = require('path');
@@ -26,10 +28,10 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 const VIDEO_DIR_MODE = 0o711;
 // thumb.rgba length -> [w, h]: 160x90 in caches from older proxies, 320x180 since 0.1.6
 const THUMB_SIZES = { 57600: [160, 90], 230400: [320, 180] };
-const VERSION = '0.5.8';   // component.json's (test_ytd.js checks): sent with a log report
+const VERSION = '0.5.80';   // component.json's (test_ytd.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
-const BUILT = '2026-11-26';
+const BUILT = '2026-11-27';
 // what `hello` says this build answers for real. The frozen names: health, related, hist (feed hist|liked), ytdlp,
 // remote, proxy, stream, download (library, download, remove, auto_download). A package adds its name here (through the integrator) once its command works
 const CAPS = ['related', 'hist', 'health', 'remote', 'ytdlp', 'download', 'proxy', 'loop'];
@@ -71,6 +73,11 @@ function defaults() {
         fetchCmd: [process.execPath, '--max-http-header-size=65536', __filename, '--fetch'],
         fetcher: ['/var/opt/mgu-python/current/bin/python3', '-I', path.join(here, 'ytfetch.py')],
         thumbCmd: ['/var/opt/jap-node22/current/bin/node', path.join(here, 'thumb.js')],
+        // Read aloud (local fork 0.5.80): tts.js makes a `say`'s text an MP3 for the car's player (eSpeak NG in tts/)
+        ttsCmd: ['/var/opt/jap-node22/current/bin/node', path.join(here, 'tts.js')],
+        ttsData: path.join(here, 'tts', 'espeak-ng.data'),
+        sayMs: 20000,        // tts.js not done by then: killed, the say fails
+        sayGraceMs: 3000,    // a clip the player never said STOP for: over this long after its own length
         startVideoMs: 6000,  // video fetched ahead before playback starts (later the buffering pause covers a slow link)
         fetchRetryMs: [3000, 8000], // a fetch failing before playback (the network): tried again after these waits
         h264Only: env.MGU_YT_H264 === '1', // internal escape hatch: never VP9 (ytfetch.py --avc1)
@@ -1405,6 +1412,8 @@ function Daemon(o) {
     this.headWait = false; // past the head, waiting for audio.m4a: the player is paused, the state buffering
     this.switching = false; // head -> full: the player's events until the seek are the restart's, not ours
     this.replaying = null; // {gen} of the replayAt under way (onTime drops the restarting file's times)
+    this.speech = null;    // Read aloud: the `say` under way {n, resume, child, clip, timer, sawPlay, ending} (say)
+    this.sayN = 0;
     this.settle = null;    // {ms, until}: after the switch, ignore the player's stale times below ms
     this.lastTickAt = 0;
     this.thumbQ = [Promise.resolve(), Promise.resolve(), Promise.resolve()];
@@ -2023,9 +2032,11 @@ Daemon.prototype.onLine = function (line) {
     case 'search': return this.search(m.q);
     case 'thumb': return this.thumb(m.id);
     case 'play': return this.play(m.id, m.rect, !!m.fill, m.at, m.quality, m.skip, undefined, m.noUpscale === true);
-    case 'pause': return this.pause();
-    case 'resume': return this.resume();
-    case 'seek': return this.seek(m.ms);
+    case 'pause': if (this.speech) this.hush('pause', false); return this.pause();   // (Read aloud ends first: say)
+    case 'resume': return this.speech ? this.hush('resume', true) : this.resume();
+    case 'seek': if (this.speech) this.hush('seek'); return this.seek(m.ms);
+    case 'say': return this.say(m.text, m.lang);   // local fork 0.5.80 (cap say)
+    case 'hush': return this.hush('hush');
     case 'stop': return this.stop('idle');
     case 'video': return this.setVideo(!!m.on);
     case 'fill': return this.setFill(!!m.on);
@@ -2062,8 +2073,9 @@ Daemon.prototype.hello = function (m) {
     const clk = clockBehind((this.opts.now || Date.now)());
     this.clockSaid = clk;
     if (clk) this.log('clock wrong (' + clk + '): certificate dates not checked');
-    // WP8: `stream` only where the videos go to RAM (a car without a tmpfs keeps them on flash, as before)
-    const caps = CAPS.slice().concat(this.ram ? ['stream'] : []);
+    // WP8: `stream` only where the videos go to RAM (a car without a tmpfs keeps them on flash, as before); `say` (the
+    // fork's Read aloud) only where tts.js, its eSpeak NG data and Node 22 are all on the car
+    const caps = CAPS.slice().concat(this.ram ? ['stream'] : [], this.canSay() ? ['say'] : []);
     return this.emit(Object.assign({ ev: 'hello', service: VERSION, caps: caps }, clk ? { clock: clk } : {}));
 };
 // commands of the frozen protocol whose package has not landed: each answers this until its package replaces the body
@@ -2976,6 +2988,7 @@ Daemon.prototype.stopFetch = function () {
 };
 Daemon.prototype.failPlayback = async function (msg) {
     this.log('error: ' + msg);
+    this.sayDrop('error');  // (its clip goes with the release below)
     const g = ++this.gen;   // what a resume, recovery or start under way checks: none may open the audio again
     this.restart = null;
     this.ticking = false;
@@ -2990,6 +3003,7 @@ Daemon.prototype.failPlayback = async function (msg) {
 };
 // reason: 'idle' | 'ended' | null (internal, before a new play: no state event)
 Daemon.prototype.stop = async function (reason) {
+    this.sayDrop('stop ' + (reason || 'for a play'));   // Read aloud: a play or a stop takes the player (the release below)
     if (reason) {   // a stop cancels a start under way (a quality restart's too), and none starts while it tears down
         this.restart = null;
         if (this.cur) this.cur.stopped = true;
@@ -3095,6 +3109,11 @@ Daemon.prototype.micArm = function () {
 };
 Daemon.prototype.micHold = function () {
     if (this.micHeld) return this.micArm();
+    if (this.speech) {   // Read aloud speaking: cut off (the mic would hear it); a video it paused stays paused, the hold's now
+        const s = this.speech, held = s.resume && this.state === 'paused';
+        this.hush('mic hold', false);
+        if (held) { this.micHeld = {}; this.micArm(); this.log('mic hold: paused (Read aloud cut off)'); return undefined; }
+    }
     if (this.state !== 'playing' || this.waiting()) return undefined;   // (waiting: pause() would only defer it, no 'paused')
     const p = this.pause();   // 'paused' set before its first await
     if (this.state !== 'paused') return p;
@@ -3109,6 +3128,131 @@ Daemon.prototype.micRelease = function (why) {
     this.micHeld = null;
     this.log('mic hold: released (' + why + '): resume');
     return this.resume();
+};
+// ---- Read aloud (local fork 0.5.80). `say` {text, lang}: tts.js (Node 22, as the fetch uid, offline) makes the text an
+// MP3 and the car's player says it on our own source; a video playing is paused for it (the app's own pause, as the mic
+// hold's) and resumed where it was once it is said. One at a time: a new say cuts the one speaking (a pause it made
+// carries over). `hush` ends it early (the video resumed if the speech paused it); the app's pause, resume and seek end
+// it too (pause: the video stays paused), a play, a stop or an error drop it, the mic hold cuts it off. Refused (busy)
+// while a play starts, restarts or recovers, or the mic is held. Told back as say{state: speaking|done|busy|error}.
+const SAY_MAX = 300, SAY_MP3_MAX = 1 << 20;
+Daemon.prototype.canSay = function () {   // Node 22, tts.js and its voice data all there
+    const c = this.opts.ttsCmd;
+    return !!(c && c.length > 1) && [c[0], c[1], this.opts.ttsData].every((f) => !f || fs.existsSync(f));
+};
+Daemon.prototype.sayBusy = function () {
+    return this.state === 'preparing' || this.waiting() || !!this.restart || this.replayingNow() || this.switching || this.headWait ||
+        this.recovering || !!this.micHeld;
+};
+Daemon.prototype.say = async function (text, lang) {
+    if (!this.canSay()) return this.emit({ ev: 'say', state: 'error', msg: 'no speech in this service' });
+    const t = typeof text === 'string' ? text.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, SAY_MAX) : '';
+    if (!t) return this.emit({ ev: 'say', state: 'error', msg: 'nothing to say' });
+    if (this.sayBusy()) return this.emit({ ev: 'say', state: 'busy' });
+    const old = this.speech, s = { n: ++this.sayN, resume: !!(old && old.resume) };
+    this.speech = s;
+    if (old) this.sayEnd(old);   // cut off: its helper, its clip (released before this one connects: Audio.release)
+    const gone = () => this.speech !== s;
+    let file, ms;
+    try {
+        const mp3 = await this.synth(t, typeof lang === 'string' && LANG_RE.test(lang) ? lang : this.hl || 'en', s);
+        if (gone()) return undefined;
+        file = this.sayFile(s.n, mp3);
+        ms = Math.ceil(mp3.length / 8);   // lamejs's constant 64 kbps: 8 bytes a millisecond
+    } catch (e) { return gone() ? undefined : this.sayDone(s, 'error', e.message); }
+    if (this.sayBusy()) return this.sayDone(s, 'busy', 'a play started meanwhile');
+    if (this.state === 'playing') {
+        s.resume = true;
+        await this.pause();   // 'paused' before its first await, STOP held where it is
+        if (gone()) return undefined;
+    }
+    s.clip = true;            // from here the player's events are the clip's (onTime, onPlayerState, onPlaybackError)
+    this.heldAt = null;       // (the clip's times are no held video playing on: heldOn)
+    try {
+        await withTimeout(this.ready, 10000, 'audio service');
+        await this.audio.release();   // the stopped player ignores playFile (car, 2026-11-03): a new connection, as resume's
+        if (gone()) return undefined;
+        await this.audio.play(file);
+    } catch (e) { return gone() ? undefined : this.sayDone(s, 'error', e.message); }
+    if (gone()) return undefined;
+    s.timer = setTimeout(() => this.guard(() => this.sayDone(s, 'done', 'said (' + ms + ' ms, no STOP)')), ms + this.opts.sayGraceMs);
+    this.log('say ' + s.n + ': ' + t.length + ' chars, ' + ms + ' ms' + (s.resume ? ', the video paused for it' : ''));
+    return this.emit({ ev: 'say', state: 'speaking' });
+};
+// tts.js as the fetch uid: the text on its stdin, the MP3 on its stdout (frame sync first); killed after sayMs
+Daemon.prototype.synth = function (text, lang, s) {
+    return new Promise((resolve, reject) => {
+        const child = s.child = this.spawnFetchUid(this.opts.ttsCmd, [lang], true), out = [], err = [];
+        let size = 0;
+        const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch (e) { /* gone */ } }, this.opts.sayMs);
+        child.stdout.on('data', (c) => { size += c.length; if (size <= SAY_MP3_MAX) out.push(c); });
+        child.stderr.on('data', (c) => { if (err.length < 8) err.push(c); });
+        child.stdin.on('error', () => { /* it ended: close says */ });
+        child.on('error', (e) => { clearTimeout(timer); reject(e); });
+        child.on('close', (code, sig) => {
+            clearTimeout(timer);
+            if (s.child === child) s.child = null;
+            const mp3 = Buffer.concat(out);
+            if (code === 0 && size <= SAY_MP3_MAX && mp3.length > 4 && mp3[0] === 0xff && (mp3[1] & 0xe0) === 0xe0) return resolve(mp3);
+            return reject(new Error('speech helper ' + (sig || 'exit ' + code) + ', ' + size + ' bytes: ' + Buffer.concat(err).toString('utf8', 0, 200).trim()));
+        });
+        child.stdin.end(text);
+    });
+};
+// cache/speech/say-<n>.mp3, the clips before it gone: BMW's media engine (its own uid) opens it by name, as a video's audio
+Daemon.prototype.sayFile = function (n, mp3) {
+    const d = path.join(this.opts.cacheDir, 'speech');
+    if (!fs.existsSync(d)) fs.mkdirSync(d, 0o711);
+    fs.chmodSync(d, 0o711);
+    list(d).forEach((x) => { try { fs.unlinkSync(path.join(d, x)); } catch (e) { /* gone */ } });
+    const f = path.join(d, 'say-' + n + '.mp3');
+    fs.writeFileSync(f, mp3, { mode: 0o644 });
+    return f;
+};
+// the player's events while the clip plays: its own STOP after its PLAY (it was said), or an error
+Daemon.prototype.sayEvent = function (s, kind, v) {
+    if (s.ending) return undefined;
+    if (kind === 'error') return this.sayDone(s, 'error', 'playback error ' + JSON.stringify(v)).catch((e) => this.log(e));
+    if (v === 'PLAYER_STATE_PLAY') s.sawPlay = true;
+    else if (v === 'PLAYER_STATE_STOP' && s.sawPlay && s.timer) return this.sayDone(s, 'done', 'said').catch((e) => this.log(e));
+    return undefined;
+};
+// s's helper killed, its timer cleared, its clip released (once a clip connects, the connection is the clip's)
+Daemon.prototype.sayEnd = function (s) {
+    if (s.ended) return s.ended;
+    clearTimeout(s.timer);
+    if (s.child) { try { s.child.kill('SIGKILL'); } catch (e) { /* gone */ } }
+    s.ended = s.clip ? this.audio.release().catch((e) => this.log('say release: ' + e)) : Promise.resolve();
+    return s.ended;
+};
+// the end of s (state: done, busy or error): released, told, and the video it paused resumed (resume: true or false
+// instead). Until the release the player's events stay the clip's; a say that took over meanwhile carries the pause.
+Daemon.prototype.sayDone = async function (s, state, why, resume) {
+    if (this.speech !== s || s.ending) return undefined;
+    if (resume !== undefined) s.resume = resume;
+    s.ending = true;
+    await this.sayEnd(s);
+    if (this.speech !== s) return undefined;
+    this.speech = null;
+    try { fs.unlinkSync(path.join(this.opts.cacheDir, 'speech', 'say-' + s.n + '.mp3')); } catch (e) { /* none made */ }
+    this.log('say ' + s.n + ' ' + state + ': ' + why);
+    this.emit(Object.assign({ ev: 'say', state: state }, state === 'error' ? { msg: String(why).slice(0, 200) } : {}));
+    return s.resume && this.state === 'paused' ? this.resume() : undefined;
+};
+// `hush`, or the app's pause / resume / seek, or the mic hold: s ends now (resume as said, else as s holds)
+Daemon.prototype.hush = function (why, resume) {
+    return this.speech ? this.sayDone(this.speech, 'done', 'ended by ' + why, resume) : undefined;
+};
+// a play, a stop or an error takes the player: s forgotten (no resume, nothing told), its helper killed and timer
+// cleared; its clip goes with the caller's own release
+Daemon.prototype.sayDrop = function (why) {
+    const s = this.speech;
+    if (!s) return;
+    this.speech = null;
+    s.ending = true;
+    clearTimeout(s.timer);
+    if (s.child) { try { s.child.kill('SIGKILL'); } catch (e) { /* gone */ } }
+    this.log('say ' + s.n + ' dropped: ' + why);
 };
 // The player stopped (our STOP, or it ran dry): start the file again at stoppedAt. Stopped, it ignores playFile and PLAY
 // (car, 2026-11-03): a new connection, as a new video starts. why: the error's prefix if that fails.
@@ -3229,6 +3373,7 @@ Daemon.prototype.refetch = async function (quality, h) {
 
 // ---- MediaPlayer events
 Daemon.prototype.onTime = function (v) {
+    if (this.speech && this.speech.clip) return;   // Read aloud's clip plays: its times are not the video's
     if (!this.ticking || !v || typeof v.elapsed !== 'number') return;
     if (!(v.total > 1)) return; // {elapsed:0,total:1} right after playFile
     if (this.tickWaiter) { this.tickWaiter(); return; } // resume(): the restarted file plays, its setTime can follow
@@ -3283,6 +3428,7 @@ Daemon.prototype.onTime = function (v) {
     }
 };
 Daemon.prototype.onPlayerState = function (v) {
+    if (this.speech && this.speech.clip) return this.sayEvent(this.speech, 'state', v);
     if (!this.ticking) return;
     if (v === 'PLAYER_STATE_PLAY') this.sawPlay = true; // also mid-switch: the full file's own PLAY arms its end
     if (this.switching) return;
@@ -3319,6 +3465,7 @@ Daemon.prototype.onPlayerState = function (v) {
 // shortcut: matched as UNDERRUN anywhere in the event (one capture), check the exact shape on the car
 const UNDERRUN_MAX = 3;
 Daemon.prototype.onPlaybackError = function (v) {
+    if (this.speech && this.speech.clip) return this.sayEvent(this.speech, 'error', v);
     if (!this.ticking) return undefined;
     const msg = 'playback error ' + JSON.stringify(v);
     const fail = (m) => this.failPlayback(m).catch((e) => this.log(e));

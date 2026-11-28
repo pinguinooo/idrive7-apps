@@ -1,8 +1,8 @@
 {
   "id": "jap_ridetube",
   "title": "YouTube",
-  "description": "Video in the car, a local fork of RideTube 0.6.7 (JustAnotherPU/ridetube, GPL-3.0-or-later), an unofficial client for YouTube, not affiliated with Google or YouTube. Your Home, Subscriptions, Watch later, History and playlists (signed in on the car), search, channels and chapters; the sound through the car's media player, the picture in every gear by default (the Picture while driving setting; off, only in P at 0 km/h). Needs the jap-ridetube-d tool.",
-  "version": "0.6.71",
+  "description": "Video in the car, a local fork of RideTube 0.6.7 (JustAnotherPU/ridetube, GPL-3.0-or-later), an unofficial client for YouTube, not affiliated with Google or YouTube. Your Home, Subscriptions, Watch later, History and playlists (signed in on the car), search, channels and chapters; the sound through the car's media player, the picture and typing in every gear by default (the Picture while driving and Typing while driving settings; off, only in P at 0 km/h); Read aloud, off by default, says a video's title on its first press (the fork's RideTube service 0.5.80). Needs the jap-ridetube-d tool.",
+  "version": "0.6.72",
   "license": "GPL-3.0-or-later",
   "vendor": "custom",
   "loggingId": "OAA6",
@@ -194,6 +194,11 @@
         ],
         [
           "text",
+          "MAIN_LAW3",
+          "Typing while driving is restricted in many places too."
+        ],
+        [
+          "text",
           "MAIN_LAW2",
           "The app does not decide that for you."
         ]
@@ -206,6 +211,18 @@
       "label": "Picture while driving (off: only in P)",
       "type": "bool",
       "default": true
+    },
+    {
+      "key": "typing_driving",
+      "label": "Typing while driving (off: only in P)",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "read_aloud",
+      "label": "Read aloud: a video's first press reads its title, the second plays it",
+      "type": "bool",
+      "default": false
     },
     {
       "key": "language",

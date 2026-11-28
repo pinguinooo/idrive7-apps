@@ -1,5 +1,5 @@
 'use strict';
-// Modified 2026-11-27 in a local fork of RideTube (Picture while driving, a setting, on by default; YouTube-style look; no-internet note): README.md, This fork.
+// Modified 2026-11-27 in a local fork of RideTube (Picture and Typing while driving, Read aloud; YouTube-style look; no-internet note): README.md, This fork.
 /**
  * yt.js - RideTube's link to the car daemon jap-ridetube-d (ytd.js) and its playback state.
  *
@@ -10,6 +10,7 @@
  *                         hello{app,lang,region?}: on connect, after the rest; the service's caps come back
  *                         health (cap health), related{id} (cap related)
  *                         library, download{id,meta,quality}, remove{id}, auto_download{max} (cap download)
+ *                         say{text,lang}, hush (cap say: the fork's Read aloud, service 0.5.80)
  *          Daemon -> app: (a played video is deleted from the car once stopped; a download stays until removed and
  *                         plays with no network)
  *                         results{q,items:[{id,title,channel,duration_s,meta?}]} thumb{id,w,h,rgba(base64)}: 160x90 or 320x180
@@ -30,6 +31,7 @@
  *                         library{items:[{id,title,channel,duration_s,ready,pct?,error?,auto?}]}: the downloads, newest
  *                         first, on every change; auto_download{max}; error{msg,offline:true}: a play failed with no network
  *                         a tile may carry short:true (a Short: shown only with the Show Shorts setting)
+ *                         say{state:speaking|done|busy|error,msg?} (cap say): the service speaking a text, or why not
  *          Thumbs are asked lazily (Model.wantThumb, from the screens' draw path): only for the tiles drawn.
  *          The daemon signs in itself (TV device sign-in) and keeps the tokens; none come here.
  *          The daemon stops playback within 1 s of this socket closing, so the app keeps it open hidden too.
@@ -145,6 +147,7 @@ class Model {
         this.library = [];           // the downloads (cap download): [{id, title, channel, duration_s, ready, pct?, error?, auto?}]
         this.autoDl = 0;             // the auto-download setting (0: off), told to the daemon on every connect
         this.errorOffline = false;   // the last play error came with no network
+        this.speaking = false;       // Read aloud (cap say): the service is saying a text
         this.rev = 0;                // bumped on every change the screens show
     }
     active() { return ACTIVE.indexOf(this.state) >= 0; }
@@ -165,7 +168,7 @@ class Model {
     setConnected(on) {
         this.connected = on;
         if (on) { this.send(Object.assign({ cmd: 'hello' }, this.hi)); this.send({ cmd: 'status' }); this.send({ cmd: 'auth_status' }); this.send({ cmd: 'positions' }); this.videoOn = null; this._video(); } else {
-            this.caps = []; this.clock = null; this.library = [];
+            this.caps = []; this.clock = null; this.library = []; this.speaking = false;
             this.searching = false; this.state = 'idle'; this.pending.clear();
             this.auth = { state: 'unknown', code: null, url: null, msg: null };
             Object.keys(this.feeds).forEach((w) => { this.feeds[w].loading = false; });
@@ -573,6 +576,16 @@ class Model {
     remove(id) { return this.can('download') && isVid(id) ? this.send({ cmd: 'remove', id }) : false; }
     /** the auto-download setting (0, 3, 5, 10): kept for the next connect, told now when connected */
     setAutoDl(n) { this.autoDl = Number(n) || 0; return this.connected && this.can('download') ? this.send({ cmd: 'auto_download', max: this.autoDl }) : false; }
+
+    /* ---------- Read aloud (the fork's service 0.5.80, cap say) ---------- */
+    /** the service says text through the car's player in lang's voice (a video playing paused for it, then resumed); false: no cap or no text */
+    speak(text, lang) {
+        const t = String(text || '').trim();
+        return t && this.can('say') ? this.send({ cmd: 'say', text: t.slice(0, 300), lang: String(lang || 'en').split('-')[0] }) : false;
+    }
+    /** it stops saying (a video it paused plays on) */
+    hush() { return this.speaking && this.can('say') ? this.send({ cmd: 'hush' }) : false; }
+    ev_say(m) { this.speaking = m.state === 'speaking'; }
 }
 
 /** "Élise Atelier" -> "elise atelier": what a channel search compares */
@@ -614,24 +627,27 @@ function followStoreProxy(settings, model) {
     };
 }
 
-// "Picture while driving" (the fork, 0.6.71): on, the default, the picture shows in every gear and at any speed; off, only
-// parked (main.js: kit parked.js park mode). settings.json shape 1 (_settingsV): that setting is true or false; anything
-// else saved there (a hand edit, a broken write) becomes the default, on, so the switch shown and the picture agree.
-const PICTURE = 'picture_driving', SETTINGS_V = 1;
+// The fork's switches: "Picture while driving" (0.6.71) and "Typing while driving" (0.6.72), on by default: the picture
+// shows, and the HMI's keyboard opens, in every gear and at any speed; off, only parked (main.js: kit parked.js park mode).
+// "Read aloud" (0.6.72), off by default: a video's first press says its title (main.js, cap say).
+// settings.json shape 2 (_settingsV): each is true or false; anything else saved there (a hand edit, a broken write)
+// becomes its default, so the switch shown and what the app does agree.
+const PICTURE = 'picture_driving', TYPING = 'typing_driving', READ = 'read_aloud', SETTINGS_V = 2;
+const BOOLS = [[PICTURE, true], [TYPING, true], [READ, false]];
 /** The writes ([[key, value], ...]) that bring saved settings to shape SETTINGS_V; [] when there is nothing to do. */
 function migrateSettings(get) {
-    const writes = typeof get(PICTURE) === 'boolean' ? [] : [[PICTURE, true]];
+    const writes = BOOLS.filter((b) => typeof get(b[0]) !== 'boolean');
     if (get('_settingsV') !== SETTINGS_V) writes.push(['_settingsV', SETTINGS_V]);
     return writes;
 }
 
 /**
- * main.js's noVideo: no picture unless the setting (on()) says always, or the car is parked. parked.moving() runs on every
- * call either way: it notices a lost gear provider only when asked (kit parked.js lost()), so switching the setting off
- * finds the state the P-only rule would have had.
+ * main.js's noVideo and noTyping: blocked unless the setting (on()) says always, or the car is parked. parked.moving() runs
+ * on every call either way: it notices a lost gear provider only when asked (kit parked.js lost()), so switching the
+ * setting off finds the state the P-only rule would have had.
  */
-function pictureGate(parked, on) {
+function drivingGate(parked, on) {
     return () => { const moving = parked.moving(); return !on() && moving; };
 }
 
-module.exports = { Ctl, Model, clock, SOCKET, FEEDS, FEED_MAX, SHELF_MAX, followStoreProxy, PICTURE, SETTINGS_V, migrateSettings, pictureGate };
+module.exports = { Ctl, Model, clock, SOCKET, FEEDS, FEED_MAX, SHELF_MAX, followStoreProxy, PICTURE, TYPING, READ, SETTINGS_V, migrateSettings, drivingGate };

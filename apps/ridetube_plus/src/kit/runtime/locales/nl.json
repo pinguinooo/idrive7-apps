@@ -251,5 +251,13 @@
   "Turn on your phone's hotspot, then join it in the MGU Store: Settings, Wi-Fi": "Zet de hotspot van je telefoon aan en verbind in de MGU Store: Settings, Wi-Fi",
   "Picture while driving (off: only in P)": "Beeld tijdens het rijden (uit: alleen in P)",
   "Video the driver can see is illegal in many places (New York: VAT 375(24)).": "Video die de bestuurder kan zien is op veel plaatsen verboden (New York: VAT 375(24)).",
-  "The app does not decide that for you.": "De app beslist dat niet voor je."
+  "The app does not decide that for you.": "De app beslist dat niet voor je.",
+  "Typing while driving (off: only in P)": "Typen tijdens het rijden (uit: alleen in P)",
+  "Typing while driving is restricted in many places too.": "Typen tijdens het rijden is op veel plaatsen ook beperkt.",
+  "Read aloud: a video's first press reads its title, the second plays it": "Voorlezen: de eerste druk op een video leest de titel voor, de tweede speelt hem af",
+  "Press again to play": "Druk opnieuw om af te spelen",
+  "Read aloud": "Voorlezen",
+  "Read aloud needs RideTube service 0.5.80": "Voorlezen vereist RideTube-service 0.5.80",
+  "Read aloud is busy, try again": "Voorlezen is bezig, probeer het opnieuw",
+  "Read aloud failed": "Voorlezen mislukt"
 }

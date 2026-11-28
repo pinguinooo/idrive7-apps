@@ -4,11 +4,15 @@
    as missed). Never edits the repo: every mutant runs in its own temporary copy.
    python3 tools/mutate_parked.py .         the parked gate (kit/runtime/parked.js, Picture while driving off) against
                                             kit/tools/test_parked.js
-   python3 tools/mutate_parked.py . --app   the app's side (the setting, its default, its migration, the off mode and
-                                            typing) against kit/tools/test_ridetube.js; needs dist/jap_ridetube built"""
+   python3 tools/mutate_parked.py . --app   the app's side (Picture and Typing while driving: the settings, their defaults,
+                                            the migration, the off mode, every keyboard; Read aloud: off by default, the
+                                            tile's two presses, its buttons) against kit/tools/test_ridetube.js;
+                                            needs dist/jap_ridetube built
+   python3 tools/mutate_parked.py . --say   the service's Read aloud (say / hush in native/jap-ridetube-d/ytd.js: the
+                                            video paused and resumed, busy, the mic hold) against its test_ytd.js"""
 import json, os, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
-repo, app = os.path.abspath(sys.argv[1]), '--app' in sys.argv[2:]
+repo, app, say = os.path.abspath(sys.argv[1]), '--app' in sys.argv[2:], '--say' in sys.argv[2:]
 DIST = 'dist/jap_ridetube/source/javascript/'
 TWIN = {'apps/jap_ridetube/main.js': DIST + 'app.js', 'apps/jap_ridetube/yt.js': DIST + 'yt.js', 'kit/runtime/parked.js': DIST + 'kit/parked.js'}
 PARKED = [
@@ -26,19 +30,54 @@ PARKED = [
 ]
 M, Y, K = 'apps/jap_ridetube/main.js', 'apps/jap_ridetube/yt.js', 'kit/runtime/parked.js'
 APP = [
-    ('app: the picture always', M, "const noVideo = pictureGate(parked, pictureDriving);", "const noVideo = () => false;"),
-    ('app: P only always (0.6.70)', M, "const noVideo = pictureGate(parked, pictureDriving);", "const noVideo = () => parked.moving();"),
-    ('gate: the picture always', Y, "return !on() && moving;", "return false;"),
+    ('app: the picture always', M, "const noVideo = drivingGate(parked, pictureDriving);", "const noVideo = () => false;"),
+    ('app: P only always (0.6.70)', M, "const noVideo = drivingGate(parked, pictureDriving);", "const noVideo = () => parked.moving();"),
+    ('gate: always allowed', Y, "return !on() && moving;", "return false;"),
     ('gate: P only always', Y, "return !on() && moving;", "return moving;"),
     ('gate: the parked rule not asked while on (a lost gear signal forgotten)', Y, "const moving = parked.moving(); return !on() && moving;", "return !on() && parked.moving();"),
     ('setting read inverted', M, "const pictureDriving = () => settings.get(PICTURE) !== false;", "const pictureDriving = () => settings.get(PICTURE) === false;"),
-    ('default off', 'json', None, None),
-    ('migration leaves a broken value', Y, "typeof get(PICTURE) === 'boolean' ? [] : [[PICTURE, true]]", "[]"),
-    ('migration turns a saved off on', Y, "typeof get(PICTURE) === 'boolean' ? [] : [[PICTURE, true]]", "get(PICTURE) === true ? [] : [[PICTURE, true]]"),
+    ('default off', 'json', 'picture_driving', True),
+    ('migration leaves broken values', Y, "BOOLS.filter((b) => typeof get(b[0]) !== 'boolean')", "[]"),
+    ('migration turns a saved off on', Y, "typeof get(b[0]) !== 'boolean'", "get(b[0]) !== true"),
     ('migration never applied', M, "moves.forEach((w) => settings.set(w[0], w[1]));", ""),
-    ('typing follows the picture setting', M, "if (parked.moving()) {", "if (noVideo()) {"),
     ('off: a red light shows the picture (speed only)', K, "return speed > 0 || !inP(stage, sel);", "return speed > 0;"),
     ('off: a lost speed signal keeps the picture', K, "if (speed === null || (strict && now() - at > staleMs)) return strict;", "if (speed === null) return strict;"),
+    # Typing while driving (0.6.72): the same gate, its own setting
+    ('typing: always allowed', M, "const noTyping = drivingGate(parked, typingDriving);", "const noTyping = () => false;"),
+    ('typing: P only always (0.6.71)', M, "const noTyping = drivingGate(parked, typingDriving);", "const noTyping = () => parked.moving();"),
+    ('typing follows the picture setting', M, "const noTyping = drivingGate(parked, typingDriving);", "const noTyping = drivingGate(parked, pictureDriving);"),
+    ('typing setting read inverted', M, "const typingDriving = () => settings.get(TYPING) !== false;", "const typingDriving = () => settings.get(TYPING) === false;"),
+    ('typing default off', 'json', 'typing_driving', True),
+    ('migration leaves a broken typing value', Y, "[[PICTURE, true], [TYPING, true], [READ, false]]", "[[PICTURE, true], [READ, false]]"),
+    ('migration makes a broken typing value off', Y, "[[PICTURE, true], [TYPING, true], [READ, false]]", "[[PICTURE, true], [TYPING, false], [READ, false]]"),
+    ('typing: the search keyboard ungated', M, "            if (noTyping()) {\n                if (fromPage)", "            if (false) {\n                if (fromPage)"),
+    ('typing: the channel keyboard ungated', M, "if (noTyping()) { flash(translate('Typing works only in P (Park)')); return; }", ""),
+    ('typing: the Search tile asks the parked rule', M, "moving: () => noTyping(),", "moving: () => parked.moving(),"),
+    # Read aloud (0.6.72, the service's cap say): off by default, never said unasked, two presses
+    ('read aloud: default on', 'json', 'read_aloud', False),
+    ('read aloud: the setting ignored (a press always says)', M, "if (!readAloud()) { playIt(); return; }", ""),
+    ('read aloud: the first press plays', M, "sayArmed = { id: r.id, until: Date.now() + 12000 };", "playIt(); return;"),
+    ('read aloud: the second press says again (never plays)', M, "if (sayArmed && sayArmed.id === r.id && Date.now() < sayArmed.until) { sayArmed = null; note = null; playIt(); return; }", ""),
+    ('read aloud: an older service asked (no cap check)', M, "            if (!model.can('say')) {", "            if (false) {"),
+    ('read aloud: Up next plays at once', M, "run(() => pressVideo(r, () => play(r.id, r, list)))", "run(() => play(r.id, r, list))"),
+    ('read aloud: its button never stops it', M, "if (model.speaking) model.hush(); else model.speak(model.title, getLanguage());", "model.speak(model.title, getLanguage());"),
+    ('migration leaves a broken read_aloud value', Y, "[[PICTURE, true], [TYPING, true], [READ, false]]", "[[PICTURE, true], [TYPING, true]]"),
+    ('migration makes a broken read_aloud value on', Y, "[[PICTURE, true], [TYPING, true], [READ, false]]", "[[PICTURE, true], [TYPING, true], [READ, true]]"),
+]
+D = 'native/jap-ridetube-d/ytd.js'
+SAY = [
+    ('say: the video not paused for it', "    if (this.state === 'playing') {\n        s.resume = true;", "    if (false) {\n        s.resume = true;"),
+    ('say: never resumed after', "    return s.resume && this.state === 'paused' ? this.resume() : undefined;", "    return undefined;"),
+    ('say: the app\'s pause resumed after it', "case 'pause': if (this.speech) this.hush('pause', false);", "case 'pause': if (this.speech) this.hush('pause');"),
+    ('say: a video paused by the user resumed after it', "s = { n: ++this.sayN, resume: !!(old && old.resume) };", "s = { n: ++this.sayN, resume: true };"),
+    ('say: the clip\'s STOP taken as the video\'s', "    if (this.speech && this.speech.clip) return this.sayEvent(this.speech, 'state', v);\n", ""),
+    ('say: no timer (a clip the player never stops never ends)', "    s.timer = setTimeout(() => this.guard(() => this.sayDone(s, 'done', 'said (' + ms + ' ms, no STOP)')), ms + this.opts.sayGraceMs);", "    s.timer = true;"),
+    ('say: the clip on the stopped player\'s connection', "await this.audio.release();   // the stopped player ignores playFile (car, 2026-11-03): a new connection, as resume's", "// (no new connection)"),
+    ('say: speaks while the mic is held', "        this.recovering || !!this.micHeld;", "        this.recovering;"),
+    ('say: the mic hold does not cut it off', "    if (this.speech) {   // Read aloud speaking: cut off", "    if (false) {   // Read aloud speaking: cut off"),
+    ('say: hush does nothing', "    case 'hush': return this.hush('hush');", "    case 'hush': return undefined;"),
+    ('say: a play does not drop it', "    this.sayDrop('stop ' + (reason || 'for a play'));", ""),
+    ('say: the cap without the helper', "this.canSay() ? ['say'] : []", "['say']"),
 ]
 
 
@@ -54,13 +93,13 @@ def edit(d, rel, old, new):
     open(p, 'w', encoding='utf-8').write(s.replace(old, new))
 
 
-def default_off(d):
+def default_flip(d, key, was):
     for rel in ('apps/jap_ridetube/app.json', DIST + 'kit/app-spec.json'):
         p = os.path.join(d, rel)
         j = json.load(open(p, encoding='utf-8'))
-        hit = [s for s in j['settings'] if s['key'] == 'picture_driving']
-        assert len(hit) == 1 and hit[0]['default'] is True, ('default anchor', rel)
-        hit[0]['default'] = False
+        hit = [s for s in j['settings'] if s['key'] == key]
+        assert len(hit) == 1 and hit[0]['default'] is was, ('default anchor', rel, key)
+        hit[0]['default'] = not was
         json.dump(j, open(p, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 
 
@@ -80,7 +119,16 @@ def run(name, prepare, test, timeout):
         shutil.rmtree(d, ignore_errors=True)
 
 
-if not app:
+if say:
+    src = open(os.path.join(repo, D), encoding='utf-8').read()
+    jobs = []
+    for name, old, new in SAY:
+        assert src.count(old) == 1, ('anchor', name)
+        jobs.append((name, lambda d, o=old, n=new: (shutil.copytree(os.path.join(repo, 'native/jap-ridetube-d'), os.path.join(d, 'native/jap-ridetube-d'),
+                                                                    symlinks=True, ignore=shutil.ignore_patterns('build', 'dist')), edit(d, D, o, n)),
+                     'native/jap-ridetube-d/test/test_ytd.js', 900))   # (a broken audio path slows the rest: 406 s seen)
+    workers = 3
+elif not app:
     src = open(os.path.join(repo, K), encoding='utf-8').read()
     jobs = []
     for name, old, new in PARKED:
@@ -94,10 +142,12 @@ else:
         assert open(os.path.join(repo, rel), 'rb').read() == open(os.path.join(repo, twin), 'rb').read(), ('stale build', twin)
     jobs = []
     for name, rel, old, new in APP:
+        # every anchor checked before the first mutant (a stale one would end the whole run after its 15 minutes)
+        assert rel == 'json' or open(os.path.join(repo, rel), encoding='utf-8').read().count(old) == 1, ('anchor', name)
         def prepare(d, rel=rel, old=old, new=new):
             copy(d, ['apps', 'kit', 'dist/jap_ridetube'])
             if rel == 'json':
-                default_off(d)
+                default_flip(d, old, new)
             else:
                 edit(d, rel, old, new)
                 edit(d, TWIN[rel], old, new)

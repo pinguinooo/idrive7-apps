@@ -1,5 +1,5 @@
 'use strict';
-// Modified 2026-11-27 in a local fork of RideTube (Picture while driving, a setting, on by default; YouTube-style look; no-internet note): README.md, This fork.
+// Modified 2026-11-27 in a local fork of RideTube (Picture and Typing while driving, Read aloud; YouTube-style look; no-internet note): README.md, This fork.
 /**
  * RideTube - search and play videos through the car daemon jap-ridetube-d (ytd.js, a root service), which
  * fetches them on the car itself, plays the sound through BMW's own media player (the car's audio source)
@@ -16,7 +16,7 @@
  *                    Home shelves (daemon `feed` shelves; an older daemon: its flat list as a grid), Watch later
  *           subs     the account's Subscriptions shelves (or the flat list as a grid)
  *           wl       a grid, four a row: Watch later
- *           results  the Search page (search.js): Type a search (parked only), Menu (the HMI menu), the recent
+ *           results  the Search page (search.js): Type a search (Typing while driving, else in P), Menu (the HMI menu), the recent
  *                    searches, Clear; then the last search's results, a grid
  *           pl       the account's playlists, a grid (the first video's picture, the video count); one opens as
  *           list     its videos, a grid (the controller pushed left at the rail: back to Playlists)
@@ -50,7 +50,10 @@
  * The picture: the "Picture while driving" setting (on by default) shows it in every gear and at any speed. Off, the picture
  * only in P (kit parked.js, park mode: the selector in P, 0 km/h, both signals fresh; an unknown or lost signal counts as
  * driving); anything else then turns the picture off (daemon `video off`, renderer DROP_VIDEO), the sound plays on; in P
- * again, it comes back. Typing a search needs P either way. The app stays ACTIVE
+ * again, it comes back. Typing (the HMI's keyboard: a search, a channel) follows "Typing while driving" the same way: on by
+ * default, every gear; off, only in P. Read aloud (off by default; the fork's service 0.5.80, cap say): a video tile's first
+ * press has the service say its title (the video playing paused for it and resumed after), the second plays it; the watch
+ * page and podcast mode get a Read aloud button for the title playing. Nothing is ever said unasked. The app stays ACTIVE
  * while hidden as long as sound plays (ctx.background), because closing the socket stops playback.
  * Never exits: every handler logs its errors.
  */
@@ -79,7 +82,7 @@ const { setImage } = require('./kit/record');
 const { HMI } = require('./kit/display');
 const Parked = require('./kit/parked');
 const { Touchpad, TouchMode, MODE: PAD_MODE } = require('./kit/touchpad');
-const { Ctl, Model, clock, SOCKET, FEEDS, SHELF_MAX, followStoreProxy, PICTURE, migrateSettings, pictureGate } = require('./yt');
+const { Ctl, Model, clock, SOCKET, FEEDS, SHELF_MAX, followStoreProxy, PICTURE, TYPING, READ, migrateSettings, drivingGate } = require('./yt');
 const { spell } = require('./speller');
 
 const W = 1600, H = 520;
@@ -147,8 +150,15 @@ mgu.run({
         moves.forEach((w) => settings.set(w[0], w[1]));
         if (moves.length) log.info('settings migrated: ' + JSON.stringify(moves));
         const pictureDriving = () => settings.get(PICTURE) !== false;
-        const noVideo = pictureGate(parked, pictureDriving);   // (asks parked.moving() in both modes: yt.js)
+        const noVideo = drivingGate(parked, pictureDriving);   // (asks parked.moving() in both modes: yt.js)
+        // Typing while driving (the HMI's keyboard: a search, a channel), on by default; off, only in P (the same parked rule)
+        const typingDriving = () => settings.get(TYPING) !== false;
+        const noTyping = drivingGate(parked, typingDriving);
         log.info('picture while driving: ' + (pictureDriving() ? 'on' : 'off (the picture only in P)'));
+        log.info('typing while driving: ' + (typingDriving() ? 'on' : 'off (typing only in P)'));
+        // Read aloud (off by default): a video tile's first press says its title (pressVideo)
+        const readAloud = () => settings.get(READ) === true;
+        log.info('read aloud: ' + (readAloud() ? 'on' : 'off'));
 
         /* ---------- the daemon ---------- */
         const ctl = new Ctl(process.env.MGU_YT_SOCKET || SOCKET, log);
@@ -197,6 +207,7 @@ mgu.run({
             if (m.ev === 'hello') model.loop(repeatOn());   // Repeat holds per connection on the service: said again on each hello
             if (remote) remote.onMsg(m);
             if (m.ev === 'error') log.warn('jap-ridetube-d: ' + m.msg);
+            if (m.ev === 'say' && (m.state === 'busy' || m.state === 'error')) flash(translate(m.state === 'busy' ? 'Read aloud is busy, try again' : 'Read aloud failed'));
             if (m.ev === 'state') log.info('jap-ridetube-d: ' + m.state + (m.id ? ' ' + m.id : ''));
             if (m.ev === 'auth') { log.info('jap-ridetube-d: account ' + m.state); if (m.state === 'signed_in') { if (mode === 'signin') show('home'); openFeed(); } }
             changed();
@@ -254,7 +265,7 @@ mgu.run({
         const flash = (text) => { note = { text, until: Date.now() + 4000 }; dirty = true; };
         let toResults = false;                       // a search just run: its results brought into view when they come
         const page = require('./search')({ settings, legacy: path.join(ctx.dataDir, 'recent.json'), model, t: translate, whole, message,
-            moving: () => parked.moving(), type: () => typeSearch(true), run: (q) => search(q), menu: () => ui.open('MAIN'), flash,
+            moving: () => noTyping(), type: () => typeSearch(true), run: (q) => search(q), menu: () => ui.open('MAIN'), flash,
             changed: () => { showSlots(); dirty = true; }, glyphs: () => ({ KEYS, ALL, X: (cv, x, y, c) => xGlyph(cv, x, y, 22, c) }), net1: () => net1(), net2: () => net2() });
         let suggestions = SUGGEST.map(translate);
         const slots = () => { const recent = page.list(); return recent.concat(suggestions.filter((s) => recent.indexOf(s) < 0)).slice(0, SLOTS.length); };
@@ -271,10 +282,10 @@ mgu.run({
             if (!quiet) ui.open('VIEW');
             return true;
         }
-        // the HMI's speller, only in P (the parked rule, whatever Picture while driving says): from the menu
-        // (an error or why not in its info line), or the Search page (left without a search: back on the page)
+        // the HMI's speller (Typing while driving on, or in P: the parked rule, whatever Picture while driving says): from
+        // the menu (an error or why not in its info line), or the Search page (left without a search: back on the page)
         function typeSearch(fromPage) {
-            if (parked.moving()) {
+            if (noTyping()) {
                 if (fromPage) flash(translate('Typing works only in P (Park)'));
                 else ui.text('MAIN_INFO', translate('Typing works only in P (Park)'), 0, 'Text', { literal: true });
                 return Promise.resolve();
@@ -379,6 +390,32 @@ mgu.run({
             playRect = rect();
             model.play(id, playRect, settings.get('fill') !== false, it, { quality: settings.get('quality'), skip: sbSkip(), noUpscale: true });
         }
+        // Read aloud (setting, off by default; the fork's service 0.5.80, cap say): a video tile's first press has the service
+        // say its title and asks for a second press, which plays it (within 12 s, on the same tile); another tile says its own.
+        // Off, or a service without it: a press plays at once (that service: a note, once). Nothing is said unasked
+        let sayArmed = null, sayOld = false;   // {id, until}: the tile whose title was just said
+        function pressVideo(r, playIt) {
+            if (!readAloud()) { playIt(); return; }
+            if (!model.can('say')) {
+                if (!sayOld) { sayOld = true; flash(translate('Read aloud needs RideTube service 0.5.80')); }
+                playIt();
+                return;
+            }
+            if (sayArmed && sayArmed.id === r.id && Date.now() < sayArmed.until) { sayArmed = null; note = null; playIt(); return; }   // (its note done)
+            sayArmed = { id: r.id, until: Date.now() + 12000 };
+            model.speak(r.title, getLanguage());
+            flash(translate('Press again to play'));
+        }
+        // the watch page's and podcast mode's Read aloud: the title playing said, or (pressed while it speaks) stopped
+        const sayTitle = () => { if (model.speaking) model.hush(); else model.speak(model.title, getLanguage()); };
+        const canSay = () => readAloud() && model.can('say') && !!model.id;
+        // a speaker and two waves
+        const speakerGlyph = (cv, x, y, c) => {
+            cv.fillRect(x - 12, y - 5, 6, 10, c);
+            cv.quad([[x - 6, y - 5], [x + 2, y - 11], [x + 2, y + 11], [x - 6, y + 5]], c);
+            cv.polyline([[x + 6, y - 5], [x + 9, y], [x + 6, y + 5]], 2.5, c);
+            cv.polyline([[x + 10, y - 9], [x + 15, y], [x + 10, y + 9]], 2.5, c);
+        };
         // the one playing, as a list item (what Previous and Next step over)
         const current = () => model.item(model.id) || { id: model.id, title: model.title, channel: model.channel };
         // Next / Previous in the list the video came from: the steering wheel (steer, below), the podcast view's Next,
@@ -1059,6 +1096,7 @@ mgu.run({
         // the channels, filtered by chanQ (the keyboard: one letter = names starting with it, else names holding it)
         let chanQ = '';
         function findChannel() {
+            if (noTyping()) { flash(translate('Typing works only in P (Park)')); return; }   // (the same rule as a search)
             spell(ctx.app, translate('Find a channel')).then((t) => {
                 if (t === null || t === undefined) { ui.open('VIEW'); return; }
                 chanQ = String(t).trim(); vs('subs').sy = 0; vs('subs').off = {}; dirty = true;
@@ -1155,7 +1193,7 @@ mgu.run({
                 for (let i = 0; i < n; i++) {
                     const r = row.items[i], x = X0 + (i - off) * PITCH, key = letter + ':' + ri + ':' + r.id;
                     if (shown && i >= off - 1 && i <= off + PER_ROW && x + TW > RAIL_W && x < W) (row.chan || r.act ? drawChan : row.pl ? drawPlTile : drawTile)(cv, r, x, ty, key);
-                    const run = r.act ? () => r.act() : row.chan ? () => openChannel(r) : row.pl ? () => openPlaylist(r) : () => play(r.id, r, row.all);
+                    const run = r.act ? () => r.act() : row.chan ? () => openChannel(r) : row.pl ? () => openPlaylist(r) : () => pressVideo(r, () => play(r.id, r, row.all));
                     if (cv.own) { cv.target(x - 10, ty - 10, TW + 20, TILE_H + 16, run, key, 18); where[key] = { ri, i }; }
                 }
             });
@@ -1454,13 +1492,22 @@ mgu.run({
             const chip = translate('Audio only · not in Park'), cw = cv.textWidth(chip, 22, LIT) + 40;
             cv.roundRect(bx, top, cw, 40, 20, C.ph);
             cv.text(chip, bx + cw / 2, top + 28, 22, C.dim, { literal: true, align: 'center' });
-            // Repeat: a pill after the chip (pink while on), its target larger than it
+            // Repeat: a pill after the chip (pink while on), its target larger than it; Read aloud after it (blue while it speaks)
+            let px = bx + cw + 24;
             if (canRepeat()) {
-                const rp = repeatOn(), rt = translate(rp ? 'Repeat on' : 'Repeat off'), rw = cv.textWidth(rt, 22, LITB) + 76, rx = bx + cw + 24, rf = focusKey === 'ov:repeat';
+                const rp = repeatOn(), rt = translate(rp ? 'Repeat on' : 'Repeat off'), rw = cv.textWidth(rt, 22, LITB) + 76, rx = px, rf = focusKey === 'ov:repeat';
                 cv.roundRect(rx, top, rw, 40, 20, rf ? '#3ea6ff' : rp ? C.red : C.ph);
                 repeatGlyph(cv, rx + 26, top + 20, '#ffffff', 0.6);
                 cv.text(rt, rx + 46, top + 28, 22, '#ffffff', LITB);
                 tg(rx - 10, top - 16, rw + 20, 72, run(toggleRepeat), 'ov:repeat', 30);
+                px = rx + rw + 24;
+            }
+            if (canSay()) {
+                const st = translate('Read aloud'), sw = cv.textWidth(st, 22, LITB) + 76, sf = focusKey === 'ov:say';
+                cv.roundRect(px, top, sw, 40, 20, sf ? '#3ea6ff' : model.speaking ? '#1f4f7a' : C.ph);
+                speakerGlyph(cv, px + 28, top + 20, '#ffffff');
+                cv.text(st, px + 52, top + 28, 22, '#ffffff', LITB);
+                tg(px - 10, top - 16, sw + 20, 72, run(sayTitle), 'ov:say', 30);
             }
             // why: no selector reading from the car at all yet, or the rule for the picture
             const why = parked.state().seen ? translate('The picture comes back in P (Park)') : translate('No gear signal from the car yet');
@@ -1710,9 +1757,15 @@ mgu.run({
                     tg(sx, ny, w2, 50, run(sbJump(ask)), 'ov:sbskip', 25);
                 }
             }
-            // under the box: the title, the channel's round initial, its name and the video's meta
-            const it = model.item(model.id) || {}, ch = model.channel || it.channel;
-            if (model.title) cv.text(fit(cv, model.title, 28, vw, LITB), vx, vy + vh + 42, 28, C.text, LITB);
+            // under the box: the title (Read aloud on: a speaker at its end says it, ringed blue while it speaks), the channel's
+            // round initial, its name and the video's meta
+            const it = model.item(model.id) || {}, ch = model.channel || it.channel, sayIt = canSay();
+            if (model.title) cv.text(fit(cv, model.title, 28, sayIt ? vw - 64 : vw, LITB), vx, vy + vh + 42, 28, C.text, LITB);
+            if (sayIt) {
+                const sx = vx + vw - 24, sy = vy + vh + 32;
+                if (model.speaking) cv.circle(sx, sy, 29, '#3ea6ff');
+                ctl('ov:say', sx, sy, 24, sayTitle, (c) => speakerGlyph(cv, sx, sy, c));
+            }
             if (ch) {
                 initial(cv, ch, vx + 18, vy + vh + 78, 18);
                 const nw = cv.text(fit(cv, ch, 22, 360, LITB), vx + 48, vy + vh + 86, 22, C.text, LITB);
@@ -1755,8 +1808,14 @@ mgu.run({
                     lines.forEach((l, k) => cv.text(l, tx, y + 26 + k * 30, 24, C.text, LITB));
                     const meta = [r.channel].concat(Array.isArray(r.meta) ? r.meta : []).filter((m) => typeof m === 'string' && m).join(' · ');
                     if (meta) cv.text(fit(cv, meta, 20, rw - tw - 16, LIT), tx, y + 26 + lines.length * 30 + 2, 20, C.dim, LIT);
-                    tg(rx0 - 8, y - 8, rw + 16, th + 16, run(() => play(r.id, r, list)), key, 14);
+                    tg(rx0 - 8, y - 8, rw + 16, th + 16, run(() => pressVideo(r, () => play(r.id, r, list))), key, 14);
                 });
+            }
+            // a short note (Read aloud's "Press again to play", busy, failed) at the top of the video box, clear of its controls
+            if (note && Date.now() < note.until) {
+                const nw = Math.min(vw - 160, cv.textWidth(note.text, 22, LIT) + 48);
+                cv.roundRect(bx - nw / 2, vy + 14, nw, 48, 24, '#4a3a10f0');
+                cv.text(fit(cv, note.text, 22, nw - 32, LIT), bx, vy + 46, 22, '#ffd27a', { literal: true, align: 'center' });
             }
             if (barT) barT();
             cv.xf();
@@ -2001,8 +2060,11 @@ mgu.run({
             dirty = true;
         }
         if (settings.onChange) settings.onChange((key) => { if (key === 'language') relang(); });
-        // Picture while driving switched: the gate follows now, not at its next 250 ms check
+        // Picture while driving switched: the gate follows now, not at its next 250 ms check; Typing while driving: the
+        // Search page's Type a search says what a press does now
         settings.onChange((key) => { if (key === PICTURE) { log.info('picture while driving: ' + (pictureDriving() ? 'on' : 'off (the picture only in P)')); sync(); dirty = true; kick(); } });
+        settings.onChange((key) => { if (key === TYPING) { log.info('typing while driving: ' + (typingDriving() ? 'on' : 'off (typing only in P)')); dirty = true; kick(); } });
+        settings.onChange((key) => { if (key === READ) { log.info('read aloud: ' + (readAloud() ? 'on' : 'off')); sayArmed = null; if (!readAloud()) model.hush(); dirty = true; kick(); } });
         if (ctx.hmiLanguage) ctx.hmiLanguage(() => relang());   // the country follows the car in every mode
         log.info('ridetube app started');
     },

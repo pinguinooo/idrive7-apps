@@ -912,6 +912,36 @@ async function appFrames() {
         assert.ok(disp.pageTargets.some((x) => x.key === 's:0:UCdemo000000000000000002'), 'back on Subscriptions');
         assert.strictEqual(disp.focusKey, 'tgt:s:0:UCdemo000000000000000002', 'on the channel it opened');
         console.log('ok   Subscriptions: the channels row (Search channels, then A-Z); a channel opens its page, back at its edge');
+        // a channel search is typing too (the fork): Typing while driving off and driving, no keyboard and the note says
+        // why; on, the keyboard (the HMI's speller, faked as speller.js drives it, left without a word)
+        {
+            let spells = 0;
+            const fakeApp = { getUseCaseFactory: () => ({ create: () => {
+                spells++;
+                let cb = null;
+                return Promise.resolve({ token: 1, proxy: {
+                    init: async () => {}, waitUntilAvailable: async () => {}, interactionState: { getValue: async () => 'READY' },
+                    notify: { subscribe: async (fn) => { cb = fn; return 1; }, unsubscribe: async () => {} },
+                    start: async () => { setTimeout(() => cb({ interactionState: 'ABORTED' }), 10); },
+                } });
+            } }) };
+            const was = Object.getOwnPropertyDescriptor(hu.ctx, 'app');
+            Object.defineProperty(hu.ctx, 'app', { configurable: true, get: () => fakeApp });
+            hu.ctx.settings.set('typing_driving', false);
+            setSpeed(50 * 64);
+            disp.pageTargets.find((x) => x.key === 's:0:::find').run();
+            await sleep(100); await drawn();
+            assert.strictEqual(spells, 0, 'Typing while driving off, driving: Search channels opens no keyboard');
+            assert.ok(texts.indexOf('Typing works only in P (Park)') >= 0, 'and the note says why: ' + texts.join('|'));
+            hu.ctx.settings.set('typing_driving', true);
+            disp.pageTargets.find((x) => x.key === 's:0:::find').run();
+            await sleep(100);
+            assert.strictEqual(spells, 1, 'on, driving: the keyboard');
+            setSpeed(0);
+            await sleep(100); await hu.loopFn();
+            Object.defineProperty(hu.ctx, 'app', was);
+            console.log('ok   Search channels follows Typing while driving (off, driving: no keyboard, the note; on: the keyboard)');
+        }
         // a channel's page: Hide this channel first; hidden, its videos leave Subscriptions (members-only ones too, a setting)
         d.send({ ev: 'feed', which: 'subs', items: [{ id: 'HHHHHHHHHH1', title: 'From Elise', channel: 'Élise Atelier', duration_s: 90 },
             { id: 'HHHHHHHHHH2', title: 'Perk', channel: 'Other', duration_s: 90, members: true }, { id: 'HHHHHHHHHH3', title: 'Free', channel: 'Other', duration_s: 90 }], shelves: [] });
@@ -1206,6 +1236,7 @@ async function appFrames() {
     if (own) await wp12Frames({ hu, d, disp, car, speed: setSpeed });
     if (own) await offlineFrames({ hu, d, disp, drawn, texts });
     if (own) await uplinkFrames({ hu, d, drawn, texts, file: uplinkFile });
+    if (own) await readAloudFrames({ hu, d, disp, drawn, texts, speed: setSpeed });   // (last: its notes stay 4 s)
     Recorder.prototype.text = ot; Recorder.prototype.fillRect = of;
     d.server.close();
 }
@@ -1794,39 +1825,52 @@ function zhGlyphs() {
     assert.deepStrictEqual(gaps, [], 'Chinese characters missing from ridetube-zh-CN.json');
     console.log('ok   every Chinese character of the catalog is in the atlas');
 }
-// the fork's Picture while driving (app.json picture_driving, yt.js migrateSettings): on by default, and a saved value that
-// is not true or false becomes on, so the switch shown and the picture agree; a saved false stays off
+// the fork's Picture while driving and Typing while driving (app.json picture_driving, typing_driving, yt.js
+// migrateSettings): on by default, and a saved value that is not true or false becomes on, so the switch shown and what
+// the app does agree; a saved false stays off
 async function pictureSetting() {
-    const { migrateSettings, PICTURE, SETTINGS_V, pictureGate } = require('../../apps/jap_ridetube/yt');
+    const { migrateSettings, PICTURE, TYPING, READ, SETTINGS_V, drivingGate } = require('../../apps/jap_ridetube/yt');
     const spec = require('../../apps/jap_ridetube/app.json');
-    const s = spec.settings.find((x) => x.key === PICTURE);
+    const s = spec.settings.find((x) => x.key === PICTURE), ty = spec.settings.find((x) => x.key === TYPING), ra = spec.settings.find((x) => x.key === READ);
     assert.deepStrictEqual([PICTURE, s && s.type, s && s.default, spec.settings[0].key], ['picture_driving', 'bool', true, PICTURE], 'Picture while driving: a switch, on by default, first in the settings');
-    const run = (saved) => migrateSettings((k) => saved[k]);
-    assert.deepStrictEqual(run({ picture_driving: true }), [['_settingsV', SETTINGS_V]], 'on (a fresh install\'s default): only the mark');
-    assert.deepStrictEqual(run({ picture_driving: true, _settingsV: SETTINGS_V }), [], 'nothing to do once migrated');
-    assert.deepStrictEqual(run({ picture_driving: false }), [['_settingsV', SETTINGS_V]], 'off: kept off');
-    assert.deepStrictEqual(run({ picture_driving: false, _settingsV: SETTINGS_V }), [], 'off, migrated: kept off');
-    ['false', 'no', 0, 1, null, {}, [], undefined].forEach((v) => assert.deepStrictEqual(run({ picture_driving: v, _settingsV: SETTINGS_V }), [[PICTURE, true]], 'saved ' + JSON.stringify(v) + ': the default, on'));
-    assert.deepStrictEqual(run({ video_driving: false, seen_series: '0.6' }), [[PICTURE, true], ['_settingsV', SETTINGS_V]], 'upstream 0.6.7\'s settings (its own Video while driving off): on, upstream\'s key ignored');
-    // the gate (main.js noVideo) with the real parked rule: the gear provider lost while the setting is on still counts
-    // once it is switched off (kit parked.js notices a lost provider only when asked, so the gate asks in both modes)
+    assert.deepStrictEqual([TYPING, ty && ty.type, ty && ty.default, spec.settings[1].key], ['typing_driving', 'bool', true, TYPING], 'Typing while driving: a switch, on by default, second');
+    assert.deepStrictEqual([READ, ra && ra.type, ra && ra.default, spec.settings[2].key], ['read_aloud', 'bool', false, READ], 'Read aloud: a switch, off by default, third');
+    // the getter as the kit's Settings has it (kit/runtime/mgu.js): app.json's defaults under what was saved
+    const defaults = {};
+    spec.settings.forEach((x) => { defaults[x.key] = x.default; });
+    const run = (saved) => migrateSettings((k) => (Object.prototype.hasOwnProperty.call(saved, k) ? saved[k] : defaults[k]));
+    assert.deepStrictEqual(run({}), [['_settingsV', SETTINGS_V]], 'a fresh install (the defaults): only the mark');
+    assert.deepStrictEqual(run({ picture_driving: true, typing_driving: true, _settingsV: SETTINGS_V }), [], 'nothing to do once migrated');
+    assert.deepStrictEqual(run({ picture_driving: false, _settingsV: 1 }), [['_settingsV', SETTINGS_V]], '0.6.71\'s shape, picture off: kept off, typing on (its default)');
+    assert.deepStrictEqual(run({ picture_driving: false, typing_driving: false, _settingsV: SETTINGS_V }), [], 'both off, migrated: kept off');
+    [PICTURE, TYPING].forEach((key) => ['false', 'no', 0, 1, null, {}, []].forEach((v) => {
+        assert.deepStrictEqual(run({ [key]: v, _settingsV: SETTINGS_V }), [[key, true]], key + ' saved ' + JSON.stringify(v) + ': the default, on');
+    }));
+    ['true', 'yes', 0, 1, null, {}, []].forEach((v) => {
+        assert.deepStrictEqual(run({ read_aloud: v, _settingsV: SETTINGS_V }), [[READ, false]], 'read_aloud saved ' + JSON.stringify(v) + ': the default, off');
+    });
+    assert.deepStrictEqual(run({ read_aloud: true, _settingsV: SETTINGS_V }), [], 'Read aloud switched on: kept on');
+    assert.deepStrictEqual(run({ picture_driving: 'x', typing_driving: 'y' }), [[PICTURE, true], [TYPING, true], ['_settingsV', SETTINGS_V]], 'both broken: both on');
+    assert.deepStrictEqual(run({ video_driving: false, seen_series: '0.6' }), [['_settingsV', SETTINGS_V]], 'upstream 0.6.7\'s settings (its own Video while driving off): the defaults, upstream\'s key ignored');
+    // the gate (main.js noVideo, noTyping) with the real parked rule: the gear provider lost while the setting is on still
+    // counts once it is switched off (kit parked.js notices a lost provider only when asked, so the gate asks in both modes)
     const SEL = 'de.bmw.infrastructure.VehicleInformation', h = {}, sub = { available: true };
     let on = true;
     const ctx = { signals: { watch: (iface, inst, hs) => { Object.assign(h, hs); return Promise.resolve(iface === SEL ? sub : {}); } } };
-    const noVideo = pictureGate(require('../runtime/parked').watch(ctx, null, { park: true, now: () => 1000 }), () => on);
+    const noVideo = drivingGate(require('../runtime/parked').watch(ctx, null, { park: true, now: () => 1000 }), () => on);
     await new Promise((r) => setImmediate(r));
     h.statusCarSpeed2({ speedVehicleCentreOfGravity: 0 }); h.statusGearboxDrive({ statusActualStageDrive: 1 });
-    assert.strictEqual(noVideo(), false, 'on, in P at 0 km/h: the picture');
+    assert.strictEqual(noVideo(), false, 'on, in P at 0 km/h: allowed');
     sub.available = false;                              // the gear provider gone; the speed still reads 0 km/h
     h.statusCarSpeed2({ speedVehicleCentreOfGravity: 0 });
-    assert.strictEqual(noVideo(), false, 'on, the gear signal lost: the picture still (the setting)');
+    assert.strictEqual(noVideo(), false, 'on, the gear signal lost: allowed still (the setting)');
     on = false;
-    assert.strictEqual(noVideo(), true, 'then switched off: audio only (the lost gear signal counts)');
+    assert.strictEqual(noVideo(), true, 'then switched off: blocked (the lost gear signal counts)');
     sub.available = true; h.statusGearboxDrive({ statusActualStageDrive: 1 });
-    assert.strictEqual(noVideo(), false, 'off, a new P after it came back: the picture');
+    assert.strictEqual(noVideo(), false, 'off, a new P after it came back: allowed');
     h.statusGearboxDrive({ statusActualStageDrive: 4 });
-    assert.strictEqual(noVideo(), true, 'off, D at 0 km/h: audio only');
-    console.log('ok   Picture while driving: on by default; saved values made true or false (anything else on), off kept; a gear signal lost while on counts once off');
+    assert.strictEqual(noVideo(), true, 'off, D at 0 km/h: blocked');
+    console.log('ok   Picture and Typing while driving: on by default, Read aloud off; saved values made true or false (anything else the default), set values kept; a gear signal lost while on counts once off');
 }
 
 // the real app started on saved settings.json files (the stub's real Settings class, a child process each): none crashes
@@ -1845,7 +1889,7 @@ async function savedSettings() {
         console.log = () => {};
         hu.start();
         setTimeout(() => {
-            process.stdout.write(JSON.stringify({ value: hu.ctx.settings.get('picture_driving'), file: JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8')), logs }));
+            process.stdout.write(JSON.stringify({ value: hu.ctx.settings.get('picture_driving'), typing: hu.ctx.settings.get('typing_driving'), read: hu.ctx.settings.get('read_aloud'), file: JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8')), logs }));
             process.exit(process.exitCode || 0);
         }, 700);`;
     const start = (saved) => {
@@ -1859,22 +1903,31 @@ async function savedSettings() {
     };
     const on = (saved, what) => {
         const r = start(saved);
-        assert.ok(r.value === true && r.file.picture_driving === true && r.file._settingsV === 1, what + ': on, saved as true: ' + JSON.stringify(r));
+        assert.ok(r.value === true && r.file.picture_driving === true && r.typing === true && r.file.typing_driving === true && r.file._settingsV === 2,
+            what + ': both on, saved as true: ' + JSON.stringify(r));
+        assert.ok(r.read === false && r.file.read_aloud === false && r.logs.indexOf('read aloud: off') >= 0, what + ': Read aloud off: ' + JSON.stringify(r));
         return r;
     };
     on(undefined, 'a first install');
     on(JSON.stringify({ video_driving: false, seen_series: '0.6', fill: false, _reset_fill: 2, language: 'auto' }), 'upstream 0.6.7\'s settings.json');
     on(JSON.stringify({ seen_series: '0.6', fill: false, _reset_fill: 2 }), 'fork 0.6.70\'s settings.json (no such setting yet)');
-    const fixed = on(JSON.stringify({ picture_driving: 'no', _settingsV: 1 }), 'a string saved');
-    assert.ok(fixed.logs.some((l) => /settings migrated: \[\["picture_driving",true\]\]/.test(l)), 'the fix is logged: ' + fixed.logs.join(' | '));
-    on(JSON.stringify({ picture_driving: null }), 'null saved');
-    on(JSON.stringify({ picture_driving: { on: false } }), 'an object saved');
+    on(JSON.stringify({ picture_driving: true, _settingsV: 1, seen_series: '0.6' }), 'fork 0.6.71\'s settings.json (no Typing while driving yet)');
+    const fixed = on(JSON.stringify({ picture_driving: 'no', typing_driving: 'yes', _settingsV: 2 }), 'strings saved');
+    assert.ok(fixed.logs.some((l) => /settings migrated: \[\["picture_driving",true\],\["typing_driving",true\]\]/.test(l)), 'the fix is logged: ' + fixed.logs.join(' | '));
+    on(JSON.stringify({ picture_driving: null, typing_driving: null }), 'null saved');
+    on(JSON.stringify({ picture_driving: { on: false }, typing_driving: [false] }), 'an object and an array saved');
     on('{"picture_driving": fal', 'a broken file');
     on('null', 'a file holding null');
-    const off = start(JSON.stringify({ picture_driving: false, _settingsV: 1 }));
-    assert.ok(off.value === false && off.file.picture_driving === false, 'a saved off stays off: ' + JSON.stringify(off));
-    assert.ok(off.logs.indexOf('picture while driving: off (the picture only in P)') >= 0, 'and says so in the log: ' + off.logs.join(' | '));
-    console.log('ok   saved settings: first install, upstream\'s and 0.6.70\'s files, a string, null, an object, a broken file: on; a saved off stays off');
+    const off = start(JSON.stringify({ picture_driving: false, typing_driving: false, _settingsV: 2 }));
+    assert.ok(off.value === false && off.file.picture_driving === false && off.typing === false && off.file.typing_driving === false, 'saved offs stay off: ' + JSON.stringify(off));
+    assert.ok(off.logs.indexOf('picture while driving: off (the picture only in P)') >= 0 && off.logs.indexOf('typing while driving: off (typing only in P)') >= 0, 'and say so in the log: ' + off.logs.join(' | '));
+    const typingOff = start(JSON.stringify({ picture_driving: true, typing_driving: false, _settingsV: 1 }));
+    assert.ok(typingOff.value === true && typingOff.typing === false && typingOff.file._settingsV === 2, 'typing off alone, from shape 1: kept off: ' + JSON.stringify(typingOff));
+    const readBroken = start(JSON.stringify({ read_aloud: 'yes', _settingsV: 2 }));
+    assert.ok(readBroken.read === false && readBroken.file.read_aloud === false && readBroken.logs.some((l) => /settings migrated: \[\["read_aloud",false\]\]/.test(l)), 'Read aloud saved "yes": off, the fix logged: ' + JSON.stringify(readBroken));
+    const readOn = start(JSON.stringify({ read_aloud: true, _settingsV: 2 }));
+    assert.ok(readOn.read === true && readOn.file.read_aloud === true && readOn.logs.indexOf('read aloud: on') >= 0, 'Read aloud switched on: kept on: ' + JSON.stringify(readOn));
+    console.log('ok   saved settings: first install, upstream\'s, 0.6.70\'s and 0.6.71\'s files, strings, null, objects, a broken file: on (Read aloud off); saved offs stay off, a saved Read aloud on stays on');
 }
 
 Promise.resolve().then(zhGlyphs).then(pictureSetting).then(clientAndModel).then(helloCaps).then(wp5Model).then(wp10Unit).then(appFrames).then(savedSettings).then(logsModel).then(channelSearch).then(extrasModel).then(() => process.exit(0), (e) => { console.error('FAIL', e); process.exit(1); });
@@ -2001,17 +2054,33 @@ async function wp10Frames(x) {
     d.send({ ev: 'results', q: 'kittens', items: [] });
     await sleep(100); await drawn();
     assert.ok(texts.indexOf('Nothing found for "kittens"') >= 0, 'nothing found: ' + texts.join('|'));
-    // driving: the tile says why, a press opens nothing and says it again; a recent still runs. Picture while driving on
-    // throughout (the default): typing needs P whatever the picture setting says
-    hu.ctx.settings.set('picture_driving', true);
+    // the fork's Typing while driving, on by default: driving at 50 km/h the tile opens the keyboard, and so do the menu's
+    // Search and a channel search (Subscriptions' Search channels)
+    assert.strictEqual(hu.ctx.settings.get('typing_driving'), true, 'Typing while driving: on by default (a fresh install)');
     speed(50 * 64);
     disp.onPageFocus('r:0:::type');
     await sleep(300); await drawn();
-    assert.ok(texts.indexOf('Typing works only in P (Park)') >= 0, 'driving: ' + texts.join('|'));
-    const sp = wp5.spells;
+    assert.ok(texts.indexOf('Opens the keyboard') >= 0 && texts.indexOf('Typing works only in P (Park)') < 0, 'on, driving: the tile opens the keyboard: ' + texts.join('|'));
+    typed = null;                                        // (each left without a search)
+    let sp = wp5.spells;
+    tgt('r:0:::type').run(); await sleep(100);
+    hu.handlers.BTN_SEARCH(); await sleep(50);
+    assert.strictEqual(wp5.spells, sp + 2, 'on, driving: the keyboard from the page and from the menu');
+    speed(0); gear(4); await sleep(50);
+    hu.handlers.BTN_SEARCH(); await sleep(50);
+    assert.strictEqual(wp5.spells, sp + 3, 'on, D at 0 km/h (a red light): the keyboard');
+    speed(50 * 64); await sleep(50);
+    // off: typing only in P, exactly as before the setting. Driving: the tile says why, a press opens nothing and says it
+    // again; a recent still runs. Picture while driving on throughout: typing follows its own setting, not the picture's
+    hu.ctx.settings.set('typing_driving', false);
+    hu.ctx.settings.set('picture_driving', true);
+    disp.onPageFocus('r:0:::type');
+    await sleep(300); await drawn();
+    assert.ok(texts.indexOf('Typing works only in P (Park)') >= 0, 'off, driving: ' + texts.join('|'));
+    sp = wp5.spells;
     tgt('r:0:::type').run();
     await sleep(100); await drawn();
-    assert.strictEqual(wp5.spells, sp, 'driving: no keyboard');
+    assert.strictEqual(wp5.spells, sp, 'off, driving: no keyboard');
     assert.strictEqual(texts.filter((t) => t === 'Typing works only in P (Park)').length, 2, 'the tile and the note: ' + texts.join('|'));
     disp.onPageFocus('r:0:::recent1'); await drawn();
     tgt('r:0:::recent1').run();
@@ -2019,22 +2088,30 @@ async function wp10Frames(x) {
     assert.strictEqual(wp5.spells, sp, 'still no keyboard');
     hu.handlers.BTN_SEARCH(); await sleep(50);
     assert.deepStrictEqual([wp5.spells, hmi.MAIN_INFO], [sp, 'Typing works only in P (Park)'], 'the menu\'s Search too: no keyboard, why in the info line');
-    // the fork: typing needs P, whatever Picture while driving says. With it on, stopped in D (a red light): still no
-    // keyboard; in P: the keyboard
+    // off, with Picture while driving on: stopped in D (a red light), still no keyboard; in P, the keyboard
     speed(0); gear(4); await sleep(50);
     hu.handlers.BTN_SEARCH(); await sleep(50);
-    assert.strictEqual(wp5.spells, sp, 'Picture while driving on, D at 0 km/h (a red light): still no keyboard');
+    assert.strictEqual(wp5.spells, sp, 'off, D at 0 km/h (a red light): still no keyboard');
     hu.ctx.settings.set('picture_driving', false);
     gear(1); await sleep(50);
     hu.handlers.BTN_SEARCH(); await sleep(50);
-    assert.strictEqual(wp5.spells, sp + 1, 'P at 0 km/h: the menu\'s Search opens the keyboard');
+    assert.strictEqual(wp5.spells, sp + 1, 'off, P at 0 km/h: the menu\'s Search opens the keyboard');
+    // off, the speed signal gone quiet for over 5 s in P: no keyboard (a lost signal counts as moving)
+    await sleep(5300);
+    hu.handlers.BTN_SEARCH(); await sleep(50);
+    assert.strictEqual(wp5.spells, sp + 1, 'off, no speed reading for over 5 s: no keyboard');
+    // switched on again with the signal still lost: the keyboard (on means every gear and any reading)
+    hu.ctx.settings.set('typing_driving', true);
+    hu.handlers.BTN_SEARCH(); await sleep(50);
+    assert.strictEqual(wp5.spells, sp + 2, 'on again, the signal still lost: the keyboard');
+    speed(0);
     // Menu: the HMI menu (the account, Settings, Send logs)
     tgt('r:0:::menu').run();
     await sleep(50);
     assert.strictEqual(opened.slice(-1)[0], 'MAIN', 'Menu opens the HMI menu');
     speed(0);
     hu.ui.open = oo; hu.ui.text = ot;
-    console.log('ok   WP10 search page: from the rail, Clear, typed parked (saved, results, the controller on the first), cancelled, error, nothing found, driving: no keyboard (page and menu), Menu');
+    console.log('ok   WP10 search page: from the rail, Clear, typed parked (saved, results, the controller on the first), cancelled, error, nothing found; Typing while driving on: the keyboard driving and at a red light; off: no keyboard driving, in D or with a lost signal (page and menu), the keyboard in P; Menu');
 }
 
 // ======== WP12 Controller: every target of every page reached by turning the knob (the kit's own path, Display._ccu),
@@ -2150,6 +2227,128 @@ async function offlineFrames(x) {
     });
     hu.ui.visible = v;
     console.log('ok   downloads: Library and On this car, Download / Downloaded in the player, the tiles\' states, signed out, the offline hint, auto-download');
+}
+
+// ======== the fork's Read aloud (0.6.72; service 0.5.80, cap say): off by default, a press plays; on, a video tile's first
+// press asks the service to say its title (nothing played), the second plays it, another tile says its own (Watch later
+// and Up next alike); the watch page's and podcast mode's Read aloud say the title playing, and stop it while it speaks;
+// the service's busy and error are said; an older service: a press plays, a note; nothing is ever said unasked
+async function readAloudFrames(x) {
+    const { hu, d, disp, drawn, texts, speed } = x;
+    const tgt = (k) => disp.pageTargets.find((t) => (k instanceof RegExp ? k.test(t.key) : t.key === k));
+    const keys = () => disp.pageTargets.map((t) => t.key);
+    const lastSay = () => d.cmds('say').slice(-1)[0], nSay = () => d.cmds('say').length, nPlay = () => d.cmds('play').length;
+    // a wait that ends in an assertion (a break that stops a command fails as one, not as a timeout)
+    const sees = async (fn, what) => assert.ok(await until(fn, 2000, what).then(() => true, () => false), what);
+    const CAPS = ['related', 'hist', 'health', 'remote', 'ytdlp', 'download', 'proxy', 'loop'];
+    const items = [{ id: 'SAYVIDEO001', title: 'The first title', channel: 'Chan', duration_s: 300 }, { id: 'SAYVIDEO002', title: 'The second one', channel: 'Chan', duration_s: 200 }];
+    const later = async () => {   // Watch later with the two videos, nothing playing
+        d.send({ ev: 'state', state: 'idle' });
+        hu.handlers.BTN_WL(); await sleep(100);
+        d.send({ ev: 'feed', which: 'wl', items });
+        await sleep(100); await drawn();
+        assert.ok(tgt('w:0:SAYVIDEO001') && tgt('w:0:SAYVIDEO002'), 'Watch later\'s two tiles: ' + keys());
+    };
+    speed(0);
+    hu.ctx.settings.set('picture_driving', true);
+    d.send({ ev: 'auth', state: 'signed_in' });
+    d.send({ ev: 'hello', service: '0.5.80', caps: CAPS.concat('say') });
+    await sleep(100);
+    // off (the default): a press plays at once, nothing said
+    assert.strictEqual(hu.ctx.settings.get('read_aloud'), false, 'Read aloud: off by default');
+    await later();
+    let s0 = nSay(), p0 = nPlay();
+    tgt('w:0:SAYVIDEO002').run();
+    await sees(() => nPlay() > p0, 'off: the press plays');
+    assert.deepStrictEqual([d.cmds('play').slice(-1)[0].id, nSay()], ['SAYVIDEO002', s0], 'off: played, nothing said');
+    // on: the first press says the title (nothing played), with the note; another tile says its own; back on the first,
+    // it says that again; pressed once more, it plays
+    hu.ctx.settings.set('read_aloud', true);
+    await later();
+    p0 = nPlay();
+    tgt('w:0:SAYVIDEO001').run();
+    await sees(() => nSay() > s0, 'on: the first press asks the service to say the title');
+    assert.deepStrictEqual(lastSay(), { cmd: 'say', text: 'The first title', lang: 'en' });
+    await drawn();
+    assert.ok(texts.indexOf('Press again to play') >= 0, 'the note: ' + texts.join('|'));
+    tgt('w:0:SAYVIDEO002').run();
+    await lastIs(d, { cmd: 'say', text: 'The second one', lang: 'en' }, 'another tile: its own title');
+    tgt('w:0:SAYVIDEO001').run();
+    await lastIs(d, { cmd: 'say', text: 'The first title', lang: 'en' }, 'back on the first: said again');
+    assert.strictEqual(nPlay(), p0, 'nothing played yet');
+    s0 = nSay();
+    tgt('w:0:SAYVIDEO001').run();
+    await sees(() => nPlay() > p0, 'the second press on it plays');
+    assert.deepStrictEqual([d.cmds('play').slice(-1)[0].id, nSay()], ['SAYVIDEO001', s0], 'played, nothing more said');
+    // the watch page: Read aloud says the title playing; while it speaks (lit), a press stops it; Up next presses as a tile
+    d.send({ ev: 'state', state: 'playing', id: 'SAYVIDEO001', title: 'The first title' }); d.send({ ev: 'time', elapsed: 5000, total: 300000 });
+    await sleep(100); await drawn();
+    assert.ok(tgt('ov:say') && keys().indexOf('ov:say') < keys().indexOf('ov:repeat'), 'the watch page\'s Read aloud, the speaker by the title: ' + keys());
+    tgt('ov:say').run();
+    await sees(() => nSay() > s0, 'Read aloud pressed');
+    assert.deepStrictEqual(lastSay(), { cmd: 'say', text: 'The first title', lang: 'en' });
+    d.send({ ev: 'say', state: 'speaking' });
+    await sleep(100); await drawn();
+    const h0 = d.cmds('hush').length;
+    tgt('ov:say').run();
+    await sees(() => d.cmds('hush').length > h0, 'pressed while it speaks: hush');
+    d.send({ ev: 'say', state: 'done' });
+    await sleep(100); await drawn();
+    assert.ok(tgt('up:SAYVIDEO002'), 'Up next: the next one: ' + keys());
+    s0 = nSay(); p0 = nPlay();
+    tgt('up:SAYVIDEO002').run();
+    await sees(() => nSay() > s0, 'Up next\'s first press says its title');
+    assert.deepStrictEqual([lastSay().text, nPlay()], ['The second one', p0], 'said, not played');
+    await drawn();
+    assert.ok(texts.indexOf('Press again to play') >= 0, 'the watch page shows the note too: ' + texts.join('|'));
+    tgt('up:SAYVIDEO002').run();
+    await sees(() => nPlay() > p0, 'Up next pressed again: plays');
+    // the service busy, or failing: said on the page
+    d.send({ ev: 'state', state: 'playing', id: 'SAYVIDEO002', title: 'The second one' });
+    d.send({ ev: 'say', state: 'busy' }); await sleep(100); await drawn();
+    assert.ok(texts.indexOf('Read aloud is busy, try again') >= 0, 'busy: ' + texts.join('|'));
+    d.send({ ev: 'say', state: 'error', msg: 'speech helper exit 1' }); await sleep(100); await drawn();
+    assert.ok(texts.indexOf('Read aloud failed') >= 0, 'failed: ' + texts.join('|'));
+    // podcast mode (Picture while driving off, driving): its own Read aloud
+    hu.ctx.settings.set('picture_driving', false);
+    speed(50 * 64);
+    await sleep(300); await drawn();
+    assert.ok(texts.indexOf('Audio only · not in Park') >= 0 && tgt('ov:say'), 'podcast mode\'s Read aloud: ' + keys());
+    s0 = nSay();
+    tgt('ov:say').run();
+    await sees(() => nSay() > s0, 'podcast mode: Read aloud pressed');
+    assert.strictEqual(lastSay().text, 'The second one');
+    speed(0);
+    hu.ctx.settings.set('picture_driving', true);
+    // never said unasked: resting on a tile looks it up ahead, says nothing; nor does a hello
+    await later();
+    s0 = nSay();
+    await sleep(50);                      // (the page's own focus on the tile left goes first: keepFocus)
+    disp.focusPage('w:0:SAYVIDEO002');
+    await sleep(1300);
+    d.send({ ev: 'hello', service: '0.5.80', caps: CAPS.concat('say') });
+    await sleep(100); await drawn();
+    assert.ok(d.cmds('prefetch').some((c) => c.id === 'SAYVIDEO002'), 'resting: looked up ahead: ' + JSON.stringify(d.cmds('prefetch').slice(-3)) + ' focus ' + disp.focusKey);
+    assert.strictEqual(nSay(), s0, 'nothing said unasked');
+    // an older service (no say): a press plays at once, with a note; no Read aloud on the watch page
+    d.send({ ev: 'hello', service: '0.5.8', caps: CAPS });
+    await sleep(100); await later();
+    p0 = nPlay();
+    tgt('w:0:SAYVIDEO002').run();
+    await sees(() => nPlay() > p0, 'an older service: the press plays');
+    assert.strictEqual(nSay(), s0, 'nothing asked of it');
+    d.send({ ev: 'state', state: 'playing', id: 'SAYVIDEO002', title: 'The second one' });
+    await sleep(100); await drawn();
+    assert.ok(texts.indexOf('Read aloud needs RideTube service 0.5.80') >= 0 && !tgt('ov:say'), 'the note, no Read aloud: ' + texts.join('|') + ' ' + keys());
+    // switched off again: the service's Read aloud gone from the watch page too
+    d.send({ ev: 'hello', service: '0.5.80', caps: CAPS.concat('say') });
+    hu.ctx.settings.set('read_aloud', false);
+    await sleep(100); await drawn();
+    assert.ok(!tgt('ov:say'), 'off: no Read aloud: ' + keys());
+    d.send({ ev: 'state', state: 'idle' });
+    d.send({ ev: 'hello', service: '0.5.8', caps: CAPS });
+    await sleep(100);
+    console.log('ok   Read aloud: off by default (a press plays); on, a tile\'s first press says its title, the second plays (Watch later, Up next); the watch page\'s and podcast mode\'s button, hush while it speaks; busy, failed; never unasked; an older service: plays, a note');
 }
 
 async function wp12Frames(x) {

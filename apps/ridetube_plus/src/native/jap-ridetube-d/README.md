@@ -25,6 +25,10 @@ with no network.
   writes `/dev/shm/mgu-video-ridetube` for mgu-render; paced by `clock <elapsed_ms> <mono_ms>` lines.
 - media: `/var/opt/jap-ridetube-d/cache/<id>/` {meta.json, thumb.rgba, audio.m4a, index.bin, video.h264, and
   `audio.head.m4a` while the rest of the audio downloads}, written on the car by the fetcher (below).
+- Read aloud (this local fork, 0.5.80, cap `say`): `tts.js` (jap-node22, as the fetch uid, offline) speaks a text with
+  eSpeak NG compiled to WebAssembly (`tts/espeak-ng.mjs`, voice data for en fr nl de es it pt ru zh ko) into an MP3
+  (lamejs, 44.1 kHz mono, 64 kbps) in `cache/speech/`; the car's player says it on our own source, the video paused for
+  it and resumed where it was (below, `say`).
 
 ## Architecture
 
@@ -158,7 +162,9 @@ as root, and `check.sh` still checks the shipped `ytdlp.pyz`. The `ytdlp` comman
 The first two need the internet, which the uplink gives the fetch uid, never root: `ytfetch.py check`
 drops to that uid itself (from `state/uids.json`); `thumb.js` does not, so the second line runs it
 as that uid. `check.sh` is the install `check`: yt-dlp (and `yt_dlp_ejs`) import from
-`ytdlp.pyz` in mgu-python, and node22 loads the JPEG decoder and `thumb.js`.
+`ytdlp.pyz` in mgu-python, node22 loads the JPEG decoder and `thumb.js`, and `tts.js` speaks "ok" into an MP3
+(this fork's Read aloud; over 1000 bytes, or the install fails and mgu-deploy keeps the version before).
+Read aloud by hand: `echo "Read aloud test" | /var/opt/jap-node22/current/bin/node /var/opt/jap-ridetube-d/current/tts.js en > /tmp/say.mp3`.
 
 ## Control socket `/run/jap-ridetube-d/ctl.sock` (`<app uid>:root` 0600, below "Security notes"), JSON lines
 
@@ -168,7 +174,7 @@ App → daemon (every `case` of `onLine` in `ytd.js`, no more, no fewer: `test_y
 
 | cmd | |
 |---|---|
-| `{"cmd":"hello","app":"0.4.0","lang":"ru","region":"RU"}` | → `hello` `{service, caps, clock?}`. `lang` (`^[a-z]{2}$`) and `region` (`^[A-Z]{2}$`) are optional; one that does not match is dropped (logged), never refused. Both hold for this connection only, kept for the `hl` / `gl` of its feed, search and related requests. `caps` lists only what this build really answers, from the frozen names `health`, `related`, `hist`, `ytdlp`, `remote`, `proxy`, `stream`, `download`; this build: `related`, `hist`, `health`, `remote`, `ytdlp`, `download`, `proxy`, and `stream` where the videos go to RAM (below, "Videos in RAM"). A service older than 0.4.0 answers `error` `unknown cmd hello`: the app reads that as no caps |
+| `{"cmd":"hello","app":"0.4.0","lang":"ru","region":"RU"}` | → `hello` `{service, caps, clock?}`. `lang` (`^[a-z]{2}$`) and `region` (`^[A-Z]{2}$`) are optional; one that does not match is dropped (logged), never refused. Both hold for this connection only, kept for the `hl` / `gl` of its feed, search and related requests. `caps` lists only what this build really answers, from the frozen names `health`, `related`, `hist`, `ytdlp`, `remote`, `proxy`, `stream`, `download`; this build: `related`, `hist`, `health`, `remote`, `ytdlp`, `download`, `proxy`, and `stream` where the videos go to RAM (below, "Videos in RAM"); this fork adds `say` where `tts.js`, its voice data and jap-node22 are on the car. A service older than 0.4.0 answers `error` `unknown cmd hello`: the app reads that as no caps |
 | `{"cmd":"status"}` | → `state` (and `time` when known) |
 | `{"cmd":"search","q":".."}` | → `results` (InnerTube), or `error` `empty search` / `search offline` |
 | `{"cmd":"thumb","id":".."}` | → `thumb` (cache `thumb.rgba` first, else `thumb.js` on the car; nothing if neither works, or if the length is neither 57600 nor 230400) |
@@ -199,6 +205,7 @@ App → daemon (every `case` of `onLine` in `ytd.js`, no more, no fewer: `test_y
 | `{"cmd":"download","id":"..","meta":{"title","channel","duration_s"},"quality":q}` | 0.5.0, cap `download`: keeps the video on the car (`cache/saved/<id>`, root's) → `library`. Fetched one at a time by `ytfetch.py fetch` as the fetch uid, into the video's folder as a play fetches it, at `quality`'s height (as `play`); never while a play starts, plays or is paused (a play stops the download, which starts again from scratch later), and only with 4 GB free in the cache's file system (else its item says `not enough space`). After 3 failures (1 for a refused video) it is given up: `download failed` (asked again: tried again). Kept until `remove`: the cleanup after a play and the thumbnails' cap skip it. A downloaded video plays from its files, with no network. `meta` (the tile's) names it until the fetch's own `meta.json` |
 | `{"cmd":"remove","id":".."}` | 0.5.0, cap `download`: forgets the download, stops it if it is being fetched, deletes its files (the one playing: once it stops) and its thumbnail → `library` |
 | `{"cmd":"auto_download","max":N}` | 0.5.0, cap `download`: auto-downloads (kept in `state/autodl.json`; absent: off): `max` 0 (off) to 10, the newest Subscriptions videos not watched to the end (no Shorts, live or members-only videos, up to 1 hour), looked for every 30 min while signed in and on Wi-Fi (the uplink lease's `wlan*`: never on phone data, never with no lease) → `{"ev":"auto_download","max"}`. Their items carry `auto: true`; one goes once watched, when newer videos push it out, or when `max` goes down |
+| `{"cmd":"say","text":"..","lang":"de"}` / `{"cmd":"hush"}` | 0.5.80 (this local fork), cap `say`: Read aloud. The text (≤ 300 characters, control characters out) goes to `tts.js` on its stdin, `lang` (`^[a-z]{2}$`, else hello's, else `en`) picks the voice unless most of the text's letters are Hangul, Han or Cyrillic (Korean, Mandarin, Russian); its MP3 (`cache/speech/say-<n>.mp3`, 0644 in a 0711 folder) plays on our source on a new connection. A video playing is paused for it first (the app's own pause: `state` `paused`) and resumed where it was once it is said (its own STOP after its PLAY, else its length and 3 s), as the app's resume; paused or idle, it stays so. The clip's player events are not the video's. → `{"ev":"say","state":"speaking"}` once it plays, then `done` (said, or ended by `hush`, the app's `pause` (the video stays paused), `resume` or `seek` (it plays on, there), or a new `say`, which cuts it off and keeps the pause it made), or `error` with `msg` (`no speech in this service`, `nothing to say`, the helper's failure, killed after 20 s; the video plays on). `busy` while a play starts, restarts or recovers, or Majordome's mic is held. A `play`, `stop` or failed play drops it (nothing told); the mic hold cuts it off and keeps its pause as the hold's |
 | `{"cmd":"proxy","mode":"store\|off"}` | 0.5.3, cap `proxy`: the app's "Use the MGU Store's proxy" switch. `store` (the default) uses the Store's proxy when one is set there, `off` goes direct; kept in `state/proxy.json` → `{"ev":"proxy","mode","store"}` (`store`: whether the Store has a proxy set, a wrong one included; also sent when that changes, so the app's switch can follow the Store until the user flips it). Any other mode: `error` `bad proxy mode`. Only on or off: the address is the Store's alone (below, "Through the MGU Store's proxy"), so no client of the socket can send the account's traffic somewhere else |
 
 A command not in this table: `{"ev":"error","msg":"unknown cmd <cmd>"}`. A command of the table whose package has not
@@ -238,6 +245,7 @@ Daemon → app:
   Popular...), as `feed`.
 - `{"ev":"playlists",..}`, `{"ev":"playlist",..}`, `{"ev":"logs_sent",..}`, `{"ev":"logs_error",..}`: below.
 - 0.4.0 / 0.4.1, cap-gated: `{"ev":"health",..}`, `{"ev":"related",..}`, `{"ev":"ytdlp",..}` (shapes in the table).
+- 0.5.80 (this local fork), cap `say`: `{"ev":"say","state":"speaking|done|busy|error","msg"?}` (in the table, `say`).
 - 0.5.3, cap `proxy`: `{"ev":"proxy","mode":"store|off","store":bool}`, the answer to `proxy` and whenever a proxy is set or cleared in the Store (the table).
 - 0.4.1: `{"ev":"remote","on","url","expires"}` (above); `{"ev":"remote_do","do":"search|play","q"|"id"}`: a phone action
   the app carries out itself (the parked rule and the screen stay the app's): `q` a search (≤ 200 characters), `id` a
@@ -483,6 +491,7 @@ JSON block of the page that its script reads. The trust boundaries:
 ## Build and test
 
     node test/test_ytd.js           # fake someip, fake ytdec, fake fetcher, fake youtube.com, fake nft (the phone remote)
+    node test/test_tts.js           # Node 22+: tts.js's text, voice and audio shaping; with build/tts, real speech in each language
     node test/test_thumb.js         # Node 22+: ffmpeg-made JPEGs (baseline, resampled, progressive via jpegtran); online part skipped offline
     python3.12 -I test/test_ytfetch.py   # ffmpeg fixtures, local Range server (head MP4, ranged == one stream); online part skipped offline
     node test/test_proxy.js         # the Store's proxy: parse, conf, env, CONNECT and SOCKS5 tunnels, fail closed
@@ -491,8 +500,9 @@ JSON block of the page that its script reads. The trust boundaries:
     python3 -I test/live_stream.py $PWD/ytfetch.py $PWD/build/ytdlp.pyz   # WP8, online: streamed and restreamed == a whole fetch
     MGU_STORE=... ./build.sh [path/to/ytdec]   # → dist/jap-ridetube-d@<version>.tgz (default ../ytdec/build/target/ytdec)
 
-`build.sh`: checks ytdec is an x86-64 ELF, runs `tools/build_pyz.sh` (→ `build/ytdlp.pyz`),
-`tools/vendor_jpeg.sh` when `vendor/jpeg-js/` is missing, the three tests, copies ytdec into `build/`,
+`build.sh`: checks ytdec is an x86-64 ELF, runs `tools/build_pyz.sh` (→ `build/ytdlp.pyz`), `tools/build_tts.sh`
+(→ `build/tts/`: eSpeak NG and lamejs from their pinned npm tarballs, sha512-checked, the voice data cut to the ten
+languages; nothing of either kept in the repository), `tools/vendor_jpeg.sh` when `vendor/jpeg-js/` is missing, the three tests, copies ytdec into `build/`,
 then packs with the MGU Store's `deploy/hu artifact` (`MGU_STORE`; `SOURCE_DATE_EPOCH`: the last commit).
 `tools/vendor_jpeg.sh` fetches the pinned jpeg-js tarball (BSD-3-Clause) from the npm registry,
 checks its sha512 and keeps only `lib/decoder.js` and `LICENSE`.

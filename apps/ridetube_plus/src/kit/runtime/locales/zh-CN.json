@@ -283,5 +283,13 @@
   "Turn on your phone's hotspot, then join it in the MGU Store: Settings, Wi-Fi": "打开手机热点，然后在 MGU Store 中连接：Settings, Wi-Fi",
   "Picture while driving (off: only in P)": "驾驶时显示画面（关闭：仅在 P 时）",
   "Video the driver can see is illegal in many places (New York: VAT 375(24)).": "许多地方的法律不允许驾驶员看到视频（New York：VAT 375(24)）。",
-  "The app does not decide that for you.": "应用不会为您作出这个决定。"
+  "The app does not decide that for you.": "应用不会为您作出这个决定。",
+  "Typing while driving (off: only in P)": "驾驶时打字（关闭：仅在 P 时）",
+  "Typing while driving is restricted in many places too.": "许多地方也不允许驾驶时打字。",
+  "Read aloud: a video's first press reads its title, the second plays it": "语音播报：第一次按视频时读出来，再按一次播放",
+  "Press again to play": "再按一次播放",
+  "Read aloud": "语音播报",
+  "Read aloud needs RideTube service 0.5.80": "语音播报需要 RideTube 服务 0.5.80",
+  "Read aloud is busy, try again": "语音播报暂时不能用，请稍后再试",
+  "Read aloud failed": "语音播报失败"
 }

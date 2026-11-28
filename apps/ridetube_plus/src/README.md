@@ -4,8 +4,9 @@
 
 A local fork of RideTube for one BMW G01 X3 (iDrive 7), modified 2026-11-27. Upstream: `JustAnotherPU/ridetube` at
 commit `fbd895390e56c15d42774b4ad6e34e9ad7e3b58a` (main, 2026-11-26, "README: link the write-up"), app 0.6.7. This
-repository has no remote and is not published. App version 0.6.71, app id `jap_ridetube` (kept: the service
-`jap-ridetube-d` only answers that id).
+repository has no remote and is not published. App version 0.6.72, app id `jap_ridetube` (kept: the service
+`jap-ridetube-d` only answers that id). Service: upstream's works for everything but Read aloud, which needs this
+fork's `jap-ridetube-d` 0.5.80 (upstream 0.5.8 plus `say` / `hush`).
 
 What changed against upstream:
 
@@ -14,11 +15,31 @@ What changed against upstream:
   P (VehicleInformation `statusGearboxDrive` / `DataPowerTrain2`, the same signals the car's other apps read), the
   speed reads exactly 0 km/h and both signals are fresh; D, R or N (a red light in D included), any speed above 0, no
   gear reading yet, an unknown value or a lost signal then play the sound on with the audio-only view and the reason.
-  The gear and speed reading runs either way, and typing a search needs P either way. A saved value that is not true
-  or false comes back on. The upstream "Video while driving" setting and its disclaimer are removed. Code:
-  `apps/jap_ridetube/main.js` (`noVideo`), `apps/jap_ridetube/yt.js` (`pictureGate`, `migrateSettings`), `kit/runtime/parked.js`
-  (`park: true`); tests: `kit/tools/test_parked.js`, `kit/tools/test_ridetube.js`, `tools/mutate_parked.py`.
+  The gear and speed reading runs either way. A saved value that is not true or false comes back on. The upstream
+  "Video while driving" setting and its disclaimer are removed. Code: `apps/jap_ridetube/main.js` (`noVideo`),
+  `apps/jap_ridetube/yt.js` (`drivingGate`, `migrateSettings`), `kit/runtime/parked.js` (`park: true`); tests:
+  `kit/tools/test_parked.js`, `kit/tools/test_ridetube.js`, `tools/mutate_parked.py`.
   Video the driver can see is illegal in many places, including New York (VAT 375(24)); the app does not decide that for you.
+- **Typing while driving, a setting, on by default.** The HMI's keyboard (the Search page's Type a search, the menu's
+  Search, Subscriptions' Search channels) opens in every gear and at any speed. Off, it is 0.6.71's rule exactly
+  (stricter than upstream's speed-only one): only in P at 0 km/h with fresh signals, else "Typing works only in P
+  (Park)" and no keyboard. The same gate as the
+  picture (`drivingGate`), its own switch (`noTyping` in main.js). Typing while driving is restricted in many places
+  too; the app does not decide that for you.
+- **Read aloud, a setting, off by default** (needs this fork's service 0.5.80; an older one: presses play as before,
+  and the app says what it needs once). On, a video tile's first press says its title through the car's speakers and
+  the page says "Press again to play"; the second press on it plays it (every video page and Up next). The watch
+  page has a speaker at the end of the title and podcast mode a Read aloud button: they say the title playing, and
+  stop it while it speaks. Nothing is said unasked. The service pauses a playing video for the speech and resumes it
+  where it was (as the app's own pause and resume), through the same BMW media source as the video's sound: on the
+  car, `tts.js` (jap-node22) speaks with eSpeak NG compiled to WebAssembly (voices for the app's ten languages; Hangul,
+  Han or Cyrillic text gets its own voice) into an MP3 that the player says. Code: `apps/jap_ridetube/main.js`
+  (`pressVideo`, `sayTitle`), `apps/jap_ridetube/yt.js` (`speak`, `hush`), `native/jap-ridetube-d/ytd.js` (`say`),
+  `native/jap-ridetube-d/tts.js`, `native/jap-ridetube-d/tools/build_tts.sh`.
+  **Voice search is not possible** on iDrive 7 for an app like this: apps get no microphone (their uids are not in the
+  car's audio group), BMW's speech system offers apps only intents of its own grammar over SOME/IP (no dictation
+  text), and its dictation runs on BMW's servers through the signed-in ConnectedDrive telematics. BMW's own voice for
+  prompts is not offered to apps either, hence the synthesizer on the car.
 - **A YouTube-style dark look**, self-drawn: `#0f0f0f` background, white and grey text, red accent, a top bar with
   the search box and the account, a row of chips for the pages, video cards (thumbnail, length, round channel
   initial, two lines of title, channel, views and age), a watch page (the video in a 16:9 box with its controls,

@@ -365,6 +365,189 @@ async function main() {
         } finally { d.opts.micHoldMs = 150000; }
     });
 
+    // ---- Read aloud (local fork 0.5.80): say / hush, tts.js stood in for by fake_tts.js
+    const ttsWas = [d.opts.ttsCmd, d.opts.ttsData], tlogS = path.join(tmp, 'tts.calls');
+    const sayOn = () => { d.opts.ttsCmd = [process.execPath, path.join(__dirname, 'fake_tts.js'), tlogS]; d.opts.ttsData = null; };
+    const saidLog = () => fs.readFileSync(tlogS, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    const sayEv = (st) => (x) => x.ev === 'say' && x.state === st;
+    // a wait that ends in an assertion: what never came fails as one
+    const sees = async (pred, what, ms) => { const e = await c.waitFor(pred, ms).catch(() => null); assert.ok(e, what + ': ' + JSON.stringify(c.evs.slice(-6))); return e; };
+    const comes = async (f, what) => assert.ok(await waitUntil(f).then(() => true, () => false), what);
+    // a video at 10 s, paused by a say that speaks now
+    const speakingOver = async () => {
+        await playing(); tick(10000);
+        c.clear(); c.send({ cmd: 'say', text: 'Some title' });
+        await sees(sayEv('speaking'), 'speaking');
+        calls.length = 0; fs.writeFileSync(ytlog, ''); c.clear();
+    };
+    // the video again at ms after the say: a new connection, the file, setTime there at its first tick
+    const resumedAt = async (ms) => {
+        await sees((x) => x.ev === 'state' && x.state === 'playing', 'the video playing');
+        await comes(() => called('playFile').some((x) => /audio\.m4a$/.test(x.a.path)), 'the video\'s file to the player again');
+        tick(0); await comes(() => called('setTime').length > 0, 'setTime where it was');
+        assert.deepStrictEqual(called('setTime').map((x) => x.a.newTimeElapsed), [ms]);
+    };
+    await t('say (Read aloud): no video: tts.js as the fetch uid gets the text on stdin and the language; the clip plays on our source; speaking, then done at its own STOP; cap say only with the helper', async () => {
+        const hello = async () => { c.clear(); c.send({ cmd: 'hello', app: '0.6.72' }); return (await c.waitFor((x) => x.ev === 'hello')).caps; };
+        assert.ok((await hello()).indexOf('say') < 0, 'no helper on this host: no cap');
+        c.clear(); c.send({ cmd: 'say', text: 'Hello' });
+        assert.deepStrictEqual(await sees((x) => x.ev === 'say', 'an answer'), { ev: 'say', state: 'error', msg: 'no speech in this service' });
+        sayOn();
+        assert.ok((await hello()).indexOf('say') >= 0);
+        calls.length = 0; c.clear();
+        c.send({ cmd: 'say', text: '  Never Gonna\nGive You Up  ', lang: 'de' });
+        await sees(sayEv('speaking'), 'speaking');
+        const said = saidLog().pop();
+        assert.deepStrictEqual([said.text, said.lang, said.cwd], ['Never Gonna Give You Up', 'de', '/']);
+        assert.strictEqual(called('connect').length, 1);
+        const clip = called('playFile')[0].a.path;
+        assert.ok(/\/speech\/say-\d+\.mp3$/.test(clip), clip);
+        assert.strictEqual(fs.statSync(clip).mode & 0o777, 0o644);
+        assert.strictEqual(fs.statSync(path.dirname(clip)).mode & 0o777, 0o711, 'the media engine opens it by name, lists nothing');
+        subs.playerState('PLAYER_STATE_PLAY');
+        subs.currentItemTime({ elapsed: 900, total: 2000 });
+        subs.playerState('PLAYER_STATE_STOP');
+        assert.deepStrictEqual(await sees((x) => x.ev === 'say' && x.state !== 'speaking', 'said'), { ev: 'say', state: 'done' });
+        assert.ok(!c.evs.some((x) => x.ev === 'time' || x.ev === 'state'), 'the clip is no video: ' + JSON.stringify(c.evs));
+        assert.strictEqual(called('disconnect').length, 1);
+        assert.strictEqual(ours().length, 0);
+        assert.ok(!fs.existsSync(clip), 'the clip goes once said');
+        assert.strictEqual(d.state, 'idle');
+        c.clear(); c.send({ cmd: 'say', text: 'Hallo' });
+        await sees(sayEv('speaking'), 'speaking');
+        assert.strictEqual(saidLog().pop().lang, 'en', 'no lang: hello\'s, else en');
+        subs.playerState('PLAYER_STATE_PLAY'); subs.playerState('PLAYER_STATE_STOP');
+        await sees(sayEv('done'), 'done');
+    });
+    await t('say while a video plays: paused for it (STOP where it is), the clip on a new connection (its times not the video\'s), then the video again where it was, as after the app\'s resume', async () => {
+        await playing(); tick(10000);
+        calls.length = 0; fs.writeFileSync(ytlog, ''); c.clear();
+        c.send({ cmd: 'say', text: 'First' });
+        await sees(sayEv('speaking'), 'speaking');
+        assert.deepStrictEqual(c.evs.filter((x) => x.ev === 'state').map((x) => x.state), ['paused']);
+        subs.playerState('PLAYER_STATE_PLAY');
+        subs.currentItemTime({ elapsed: 1500, total: 2000 });
+        assert.strictEqual(d.elapsed, 10000, 'the clip\'s tick is not the video\'s place');
+        subs.playerState('PLAYER_STATE_STOP');
+        await sees(sayEv('done'), 'done');
+        await resumedAt(10000);
+        await comes(() => ytdecLines().some((l) => / in resume$/.test(l)), 'ytdec resumed');
+        assert.deepStrictEqual(called('playFile').map((x) => /say-\d+\.mp3$/.test(x.a.path) ? 'clip' : x.a.path), ['clip', path.join(cache, 'DemoVideo01', 'audio.m4a')]);
+        assert.deepStrictEqual([called('connect').length, called('disconnect').length], [2, 2], 'the video\'s connection, then the clip\'s');
+        assert.ok(!c.evs.some((x) => x.ev === 'time' && x.elapsed === 1500));
+        assert.deepStrictEqual(c.evs.filter((x) => x.ev === 'state').map((x) => x.state), ['paused', 'playing']);
+        assert.deepStrictEqual(ytdecLines().map((l) => l.split(' ').slice(1).join(' ')).filter((l) => /^in (pause|resume|seek)/.test(l)), ['in pause', 'in seek 10000', 'in resume']);
+        await stopped();
+    });
+    await t('say: the app\'s resume and hush end it (the video plays on), pause too (it stays paused), seek (it plays on there); paused by the user, it stays paused', async () => {
+        await speakingOver();
+        c.send({ cmd: 'resume' });
+        await sees(sayEv('done'), 'done');
+        await resumedAt(10000);
+        await stopped();
+        await speakingOver();
+        c.send({ cmd: 'hush' });
+        await sees(sayEv('done'), 'done');
+        await resumedAt(10000);
+        await stopped();
+        await speakingOver();
+        c.send({ cmd: 'pause' });
+        await sees(sayEv('done'), 'done');
+        await sleep(200);
+        assert.strictEqual(d.state, 'paused');
+        assert.deepStrictEqual(called('playFile'), []);
+        assert.strictEqual(ours().length, 0, 'the clip released');
+        await stopped();
+        await speakingOver();
+        c.send({ cmd: 'seek', ms: 30000 });
+        await sees(sayEv('done'), 'done');
+        await resumedAt(30000);
+        await stopped();
+        await playing(); tick(10000);
+        c.send({ cmd: 'pause' });
+        await sees((x) => x.ev === 'state' && x.state === 'paused', 'paused');
+        calls.length = 0; c.clear();
+        c.send({ cmd: 'say', text: 'Paused' });
+        await sees(sayEv('speaking'), 'speaking');
+        subs.playerState('PLAYER_STATE_PLAY'); subs.playerState('PLAYER_STATE_STOP');
+        await sees(sayEv('done'), 'done');
+        await sleep(200);
+        assert.strictEqual(d.state, 'paused');
+        assert.deepStrictEqual(called('playFile').map((x) => /say-\d+\.mp3$/.test(x.a.path)), [true], 'the clip alone');
+        await stopped();
+    });
+    await t('say: a new one cuts the one speaking (its pause carried: one resume); a play or a stop drops it; a clip the player never stops ends after its length', async () => {
+        await playing(); tick(10000);
+        calls.length = 0; c.clear();
+        c.send({ cmd: 'say', text: 'One' });
+        await sees(sayEv('speaking'), 'speaking');
+        c.send({ cmd: 'say', text: 'Two' });
+        await comes(() => c.evs.filter(sayEv('speaking')).length === 2, 'the second one speaking');
+        assert.strictEqual(ours().length, 1, 'the first clip released before the second connects');
+        subs.playerState('PLAYER_STATE_PLAY'); subs.playerState('PLAYER_STATE_STOP');
+        await sees(sayEv('done'), 'done');
+        await resumedAt(10000);
+        assert.deepStrictEqual(c.evs.filter((x) => x.ev === 'say').map((x) => x.state), ['speaking', 'speaking', 'done']);
+        assert.deepStrictEqual(c.evs.filter((x) => x.ev === 'state').map((x) => x.state), ['paused', 'playing']);
+        assert.deepStrictEqual(saidLog().slice(-2).map((x) => x.text), ['One', 'Two']);
+        calls.length = 0; c.clear();
+        c.send({ cmd: 'say', text: 'Three' });
+        await sees(sayEv('speaking'), 'speaking');
+        c.send({ cmd: 'play', id: 'DemoVideo01', rect: '1280x720' });
+        await sees((x) => x.ev === 'state' && x.state === 'playing', 'the video playing');
+        assert.strictEqual(d.speech, null);
+        assert.ok(!c.evs.some((x) => x.ev === 'say' && x.state !== 'speaking'), 'dropped: nothing told');
+        assert.strictEqual(called('playFile').pop().a.path, path.join(cache, 'DemoVideo01', 'audio.m4a'));
+        assert.strictEqual(ours().length, 1);
+        c.clear(); c.send({ cmd: 'say', text: 'Busy' });
+        assert.deepStrictEqual(await sees((x) => x.ev === 'say', 'an answer'), { ev: 'say', state: 'busy' }, 'a play before its first tick');
+        subs.playerState('PLAYER_STATE_PLAY'); tick(1000);
+        c.clear(); c.send({ cmd: 'say', text: 'Four' });
+        await sees(sayEv('speaking'), 'speaking');
+        await stopped();
+        assert.strictEqual(d.speech, null);
+        assert.strictEqual(ours().length, 0);
+        d.opts.sayGraceMs = 150;
+        try {
+            c.clear();
+            c.send({ cmd: 'say', text: 'SHORT one' });
+            await sees(sayEv('speaking'), 'speaking');
+            await sees(sayEv('done'), 'done', 2000);
+            assert.ok(logs.some((l) => /^say \d+ done: said \(100 ms, no STOP\)$/.test(l)), logs.slice(-3).join(' | '));
+            assert.strictEqual(ours().length, 0);
+        } finally { d.opts.sayGraceMs = 3000; }
+    });
+    await t('say: busy while the mic is held; the mic hold cuts it off and keeps its pause (the release resumes); nothing to say, a failing, junk or hung helper: error, the video never paused', async () => {
+        try {
+            await speakingOver();
+            d.micHold();
+            await sees(sayEv('done'), 'done');
+            assert.strictEqual(d.state, 'paused');
+            assert.ok(d.micHeld, 'the pause is the hold\'s now');
+            c.send({ cmd: 'say', text: 'Busy' });
+            assert.deepStrictEqual(await sees((x) => x.ev === 'say' && x.state !== 'done', 'an answer'), { ev: 'say', state: 'busy' });
+            d.micRelease('test');
+            await resumedAt(10000);
+            calls.length = 0; c.clear();
+            c.send({ cmd: 'say', text: ' \n ' });
+            assert.deepStrictEqual(await sees((x) => x.ev === 'say', 'an answer'), { ev: 'say', state: 'error', msg: 'nothing to say' });
+            c.clear(); c.send({ cmd: 'say', text: 'FAIL here' });
+            const e1 = await sees((x) => x.ev === 'say', 'an answer');
+            assert.ok(e1.state === 'error' && /^speech helper exit 1, 0 bytes: no voice$/.test(e1.msg), JSON.stringify(e1));
+            c.clear(); c.send({ cmd: 'say', text: 'JUNK here' });
+            const e2 = await sees((x) => x.ev === 'say', 'an answer');
+            assert.ok(e2.state === 'error' && /exit 0, 16000 bytes/.test(e2.msg), JSON.stringify(e2));
+            d.opts.sayMs = 300;
+            c.clear(); c.send({ cmd: 'say', text: 'HANG here' });
+            const e3 = await sees((x) => x.ev === 'say', 'an answer', 3000);
+            assert.ok(e3.state === 'error' && /SIGKILL/.test(e3.msg), JSON.stringify(e3));
+            assert.strictEqual(d.state, 'playing');
+            assert.deepStrictEqual(called('sendButtonEvent'), [], 'never paused for a say that failed');
+            assert.deepStrictEqual(called('playFile'), []);
+            await stopped();
+        } finally { d.opts.sayMs = 20000; d.opts.ttsCmd = ttsWas[0]; d.opts.ttsData = ttsWas[1]; if (d.micHeld) d.micRelease('test end'); }
+    });
+
     await t('app disconnect stops within 1 s', async () => {
         await playing();
         const child = d.child;

@@ -6,8 +6,9 @@
  * draws the last frame of the renderer stream (MGU_RENDERD_FILE) in software: the placement's transform, the xf()
  * sections in screen px, clips, layers, pictures (thumbnails); the video as a gradient placeholder.
  *   python3 kit/tools/build.py jap_ridetube   # first (needs an oap-sdk/ folder; a placeholder will do, never loaded here)
- *   node tools/shoot.js . <outDir>             # 15 PNGs: Home, search, the watch page, full screen, the picture while driving,
- *                                              # audio only with Picture while driving off, offline, sign in
+ *   node tools/shoot.js . <outDir>             # 19 PNGs: Home, search, the watch page, full screen, the picture while driving,
+ *                                              # audio only with Picture while driving off, offline, sign in, Read aloud
+ *                                              # (a card's first press, the watch page, audio only), typing off driving
  * No renderer animations exist in RideTube, so this is also the animations-off render.
  */
 const fs = require('fs'), net = require('net'), os = require('os'), path = require('path');
@@ -306,6 +307,32 @@ const RESULTS = [
     hu.handlers.BTN_HOME(); await settle(400);
     const si = tgt(/:::signin$/); if (si) { si.run(); await settle(500); }
     S('15-sign-in');
+    // the fork's Read aloud (service 0.5.80, cap say) switched on: a card's first press says its title, the note asks for a
+    // second press; the watch page's speaker by the title (ringed while it speaks); audio only's Read aloud
+    d.send({ ev: 'auth', state: 'signed_in' });
+    d.send({ ev: 'hello', service: '0.5.80', caps: ['related', 'hist', 'health', 'loop', 'download', 'say'] });
+    hu.ctx.settings.set('read_aloud', true);
+    hu.handlers.BTN_HOME(); await settle(300);
+    d.send({ ev: 'feed', which: 'home', items: HOME, shelves: [{ title: 'Cars and driving', items: SHELF2 }] });
+    await settle(600); await settle(400);
+    const v = SHELF2[1], card = keys().find((k) => k.endsWith(':' + v.id));   // (with shelves, Home shows them, not the flat list)
+    disp.focusPage(card); await settle(300);
+    tgt(card).run(); await settle(400);
+    S('16-read-aloud-first-press');
+    tgt(card).run(); await settle(200);                      // the second press plays it
+    d.send({ ev: 'state', state: 'playing', id: v.id, title: v.title });
+    d.send({ ev: 'time', elapsed: 61000, total: v.duration_s * 1000 });
+    d.send({ ev: 'say', state: 'speaking' });
+    await settle(500); await settle(400);
+    S('17-watch-page-read-aloud-speaking');
+    d.send({ ev: 'say', state: 'done' });
+    hu.ctx.settings.set('picture_driving', false); speed(50); await settle(500); await settle(300);
+    S('18-audio-only-read-aloud');
+    // Typing while driving off, driving: the Search page's tile says why
+    hu.ctx.settings.set('picture_driving', true); hu.ctx.settings.set('typing_driving', false);
+    d.send({ ev: 'state', state: 'idle' }); hu.handlers.BTN_HOME(); await settle(300);
+    tgt('rail:search').run(); await settle(400); await settle(300);
+    S('19-typing-off-driving-search');
     console.log = origLog;
     d.server.close();
     process.exit(0);

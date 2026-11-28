@@ -1,5 +1,20 @@
 # Changelog
 
+## App 0.6.72 and service 0.5.80 (local fork, 2026-11-27)
+
+Typing works while driving unless you switch it off, and the car can read a video's title to you.
+
+- A new setting, Typing while driving, on by default: the keyboard for a search or a channel search opens in every
+  gear. Off, it is the old rule exactly: only in P at 0 km/h. The settings add a plain line: typing while driving is
+  restricted in many places too.
+- A new setting, Read aloud, off by default. On, the first press on a video says its title through the speakers and the
+  second plays it. The watch page and the audio-only view get a button that says the title playing. A video playing
+  pauses while its title is spoken and goes on where it was. Needs service 0.5.80.
+- Service 0.5.80: `say` and `hush`. The text is spoken on the car by eSpeak NG (in jap-node22) into an MP3 that the car's
+  media player says, the video paused for it and resumed after. The install check makes it say "ok" once.
+- Voice search isn't possible: apps on iDrive 7 get no microphone, and BMW's dictation runs only in its own cloud.
+- Saved settings: anything that is not on or off comes back as the default (Read aloud off).
+
 ## App 0.6.71 (local fork, 2026-11-27)
 
 The picture shows in every gear and at any speed, unless you switch it off.

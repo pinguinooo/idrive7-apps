@@ -252,5 +252,13 @@
   "Turn on your phone's hotspot, then join it in the MGU Store: Settings, Wi-Fi": "휴대폰 핫스팟을 켠 다음 MGU Store에서 연결하세요: Settings, Wi-Fi",
   "Picture while driving (off: only in P)": "주행 중 화면 (끄면 P에서만)",
   "Video the driver can see is illegal in many places (New York: VAT 375(24)).": "운전자가 볼 수 있는 영상은 많은 곳에서 불법입니다 (뉴욕: VAT 375(24)).",
-  "The app does not decide that for you.": "앱이 대신 판단하지 않습니다."
+  "The app does not decide that for you.": "앱이 대신 판단하지 않습니다.",
+  "Typing while driving (off: only in P)": "주행 중 입력 (끄면 P에서만)",
+  "Typing while driving is restricted in many places too.": "주행 중 입력도 많은 곳에서 제한됩니다.",
+  "Read aloud: a video's first press reads its title, the second plays it": "소리 내어 읽기: 영상을 처음 누르면 제목을 읽고, 한 번 더 누르면 재생합니다",
+  "Press again to play": "한 번 더 누르면 재생합니다",
+  "Read aloud": "소리 내어 읽기",
+  "Read aloud needs RideTube service 0.5.80": "소리 내어 읽기에는 RideTube 서비스 0.5.80이 필요합니다",
+  "Read aloud is busy, try again": "소리 내어 읽기를 지금 쓸 수 없습니다. 다시 시도하세요",
+  "Read aloud failed": "소리 내어 읽기에 실패했습니다"
 }
