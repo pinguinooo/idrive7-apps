@@ -1,0 +1,16 @@
+Car Logs (apps/adam_carlogs) and its helper (native/adam-carlogs-d) are offered under the GNU General Public License,
+version 3 or (at your option) any later version (LICENSE in each folder), because they carry code from RideTube Plus,
+a modified RideTube (Copyright (c) 2026 JustAnotherPU, https://github.com/JustAnotherPU/ridetube, GPL-3.0-or-later;
+modified 2026-11-27 and 2026-12 by Adam, github.com/pinguinooo):
+
+- apps/adam_carlogs/qr.js is a byte-identical copy of RideTube Plus's apps/ridetube_plus/src/kit/runtime/qr.js (the
+  fork's tree at 8aad0f6890ef714bfe530425ce6b292ca92b7465). It is not part of upstream idrive7-apps' MIT kit, so it is
+  taken here as RideTube Plus's, under GPL-3.0-or-later.
+- native/adam-carlogs-d/carlogs.js and remote.js are byte-identical copies of RideTube Plus's service jap-ridetube-d
+  0.5.81 (native/jap-ridetube-d in this repo at 6028319f4fc863e884c439251e0bd8c6ad96161e). native/adam-carlogs-d/ytd.js
+  holds only that service's redactLog function, copied verbatim, and carlogsd.js copies its regOk and mainappRanges.
+  test/adam_carlogs/sync.test.js fails when any copy drifts from its source.
+
+Car Logs' own files (main.js, page.js, client.js, carlogsd.js's other code, the systemd units, app.json, icon.png,
+drawn from kit/icons/adam_carlogs.svg) are by Adam, 2026-12, under GPL-3.0-or-later as well. At build the app also
+gets the repo's kit/ (upstream idrive7-apps' app kit, MIT, kit/LICENSE and kit/NOTICE).

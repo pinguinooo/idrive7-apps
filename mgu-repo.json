@@ -3,7 +3,7 @@
   "apps": {
     "path": "apps/*",
     "manifest": "app.json",
-    "exclude": ["_template", "ridetube_plus"],
+    "exclude": ["_template", "ridetube_plus", "adam_carlogs"],
     "icon": "icon.png",
     "mguHmi": ["ID7"],
     "requires": { "idrive7-renderd": "2.1.7", "mgu-inputgate": "1.0.0" },
@@ -33,6 +33,23 @@
       }
     },
     { "id": "jap-ridetube-d", "kind": "tool", "path": "native/jap-ridetube-d" },
-    { "id": "jap-node22", "kind": "tool", "path": "native/jap-node22" }
+    { "id": "jap-node22", "kind": "tool", "path": "native/jap-node22" },
+    {
+      "id": "adam_carlogs",
+      "kind": "app",
+      "path": "apps/adam_carlogs",
+      "manifest": "app.json",
+      "icon": "icon.png",
+      "mguHmi": ["ID7"],
+      "requires": { "adam-carlogs-d": "0.1.0", "idrive7-renderd": "2.1.7", "mgu-inputgate": "1.0.0" },
+      "build": {
+        "python": "kit/tools/build.py",
+        "args": ["{id}"],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz",
+        "shared": ["kit"]
+      }
+    },
+    { "id": "adam-carlogs-d", "kind": "tool", "path": "native/adam-carlogs-d" }
   ]
 }

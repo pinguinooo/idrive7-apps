@@ -73,7 +73,8 @@ build fails and it builds again from the whole repo).
 A tool that no other source has can be listed here too: a folder `native/<tool id>` holding its `component.json`
 and every file it installs, prebuilt (a repo-tree tool has no build step), and a `components` entry
 `{ "id": "<tool id>", "kind": "tool", "path": "native/<tool id>" }`. An app that requires it gets it from this repo
-first. RideTube Plus brings its service and Node.js 22 this way (`native/`, `apps/ridetube_plus/README.md`).
+first. RideTube Plus brings its service and Node.js 22 this way (`native/`, `apps/ridetube_plus/README.md`). Car Logs brings its socket-activated
+helper `adam-carlogs-d` this way (`native/adam-carlogs-d/README.md`).
 
 ## An app that keeps another source's id
 
