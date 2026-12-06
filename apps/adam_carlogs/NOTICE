@@ -7,7 +7,7 @@ modified 2026-11-27 and 2026-12 by Adam, github.com/pinguinooo):
   fork's tree at 8aad0f6890ef714bfe530425ce6b292ca92b7465). It is not part of upstream idrive7-apps' MIT kit, so it is
   taken here as RideTube Plus's, under GPL-3.0-or-later.
 - native/adam-carlogs-d/carlogs.js and remote.js are byte-identical copies of RideTube Plus's service jap-ridetube-d
-  0.5.81 (native/jap-ridetube-d in this repo at 6028319f4fc863e884c439251e0bd8c6ad96161e). native/adam-carlogs-d/ytd.js
+  0.5.81 (native/jap-ridetube-d in this repo at 4ef7cb0b452b3d8840a4d37fc6c7dd14c62cba91). native/adam-carlogs-d/ytd.js
   holds only that service's redactLog function, copied verbatim, and carlogsd.js copies its regOk and mainappRanges.
   test/adam_carlogs/sync.test.js fails when any copy drifts from its source.
 
