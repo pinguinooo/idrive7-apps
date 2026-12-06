@@ -16,9 +16,9 @@ of the install** so the evidence can be read against it.
 
 - [ ] Store > Car Logs > Install. The Store installs the helper **adam-carlogs-d** with it (a root tool: its socket
       and template unit, the files under `/var/opt/adam-carlogs-d`). Write down the time.
-- [ ] The helper's socket starts with the next start of the head unit (recmgr reads its new entries at boot). Before
-      that the app says "The Car Logs helper is not running yet". Let the car sleep fully once (doors locked, about
-      15 minutes), or do whatever cold boot you trust, then go on.
+- [ ] The helper's socket starts only when the head unit starts again (recmgr reads its new entries at boot; a car
+      sleep is not a start). Before that the app says "The Car Logs helper is not running yet". Store > Settings >
+      Restart head unit, once, then wait 2 minutes, then go on.
 
 ### Parked flow (in P)
 
@@ -44,8 +44,9 @@ of the install** so the evidence can be read against it.
 - "... not allowed to reach the helper": the app may not open the socket (group tm_oap_app). Photo it and stop.
 - "... no answer": nothing came back in 150 s. Press Collect once more; a second time, stop.
 - "... the server did not start" or "... the file: ...": the helper could not hand the file over. Photo it.
-- "The Car Logs helper is not running yet": the socket is not up. After a cold boot still there: Store > remove Car
-  Logs, install it again, one more cold boot.
+- "The Car Logs helper is not running yet": the socket is not up. Still there after that restart (Store > Settings >
+  Restart head unit, then 2 minutes): Store > remove Car Logs, install it again, restart the head unit the same
+  way once.
 
 ### After-checks (read-only; over SSH if you are on it anyway, or from a second collection's `commands.txt`)
 

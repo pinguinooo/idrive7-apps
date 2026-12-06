@@ -36,7 +36,8 @@ the idle footprint: [native/adam-carlogs-d/README.md](../../native/adam-carlogs-
 - **Downloaded**: the file is gone from the car.
 - **Could not collect the logs: ...** with the helper's reason.
 - **The Car Logs helper is not running yet**: right after the install its socket starts only with the next start
-  of the head unit. Still there after a cold boot: remove Car Logs in the Store and install it again.
+  of the head unit. Restart the head unit once (Store > Settings > Restart head unit, then wait 2 minutes); a car
+  sleep does not start it. Still there after that: remove Car Logs in the Store and install it again.
 
 ## Status
 
@@ -45,8 +46,8 @@ socket proof on a Linux VM). What only the car can prove:
 
 - that the car's systemd names a connection's helper `<n>-<pid>-<uid>` (if not, Collect says "the helper could not
   tell which app asked": it fails closed);
-- that recmgr accepts the helper's per-connection exit, and the socket is up after the cold boot that follows the
-  install;
+- that recmgr accepts the helper's per-connection exit, and the socket is up after the head-unit restart
+  (Store > Settings > Restart head unit) that follows the install;
 - that the app (group tm_oap_app) may connect;
 - that the phone reaches port 8473 through the rule, and the after-checks in
   [docs/CAR-DAY-SAFETY.md](../../docs/CAR-DAY-SAFETY.md) come back clean.
