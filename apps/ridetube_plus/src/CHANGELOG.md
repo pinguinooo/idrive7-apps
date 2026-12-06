@@ -1,5 +1,35 @@
 # Changelog
 
+## App 0.6.73 and service 0.5.81 (local fork, 2026-12-06)
+
+Collect logs for Claude, and fixes from a code review.
+
+- Collect logs for Claude, a new menu entry (the service's cap `carlogs`, command `collect_logs`, `carlogs.js`): the car
+  gathers, read-only, what idrive7-apps' `tools/car-logs.sh` reads over SSH (its sleep sections too) into one
+  `.tar.gz` on `/run`, redacted as a log report, and serves it once to a phone on its own hotspot through a QR code;
+  the file is deleted after the download or 10 minutes. Nothing else changes on the car but one firewall rule while
+  it is served. Needs service 0.5.81. `docs/CAR-DAY-SAFETY.md`, "Collect logs from the car".
+
+- The 12 V battery guard goes by speed alone. It asked the picture rule's P, which the car only sends when the selector
+  moves, so with the engine off and no shift since the app started it never paused.
+- Typing while driving off: the P rule is asked again right before the HMI's keyboard opens (the HMI takes seconds to
+  get there), from Search and from Search channels. A car that left P meanwhile gets the note, no keyboard.
+- What's new shows once more within 0.6, with a first line: Picture and Typing while driving are on by default, Settings
+  turns them off. An update from RideTube 0.6.7, 0.6.70 or 0.6.71 switched them on without a word.
+- A saved Picture or Typing while driving that says off in words ("false", "off": a hand edit) is off, not the default on.
+- The Up next countdown waits while Read aloud says a title or a tile waits for its second press.
+- Read aloud's busy and failed notes show in the audio-only view and over the full-screen video too. Its "needs
+  RideTube service 0.5.80" note waits for the service's hello, and is due again after a reconnect.
+- Where the HMI runs the screen, the video follows the picture rule in the same frame, not up to 250 ms later.
+- The parked rule (`kit/runtime/parked.js`): a gear field that has answered and then sends a value the app does not
+  know counts against P. A field that never sent a known value is still no opinion.
+- The keyboard must be ready within 20 s or the press ends with "The keyboard did not open"; a second press while one is
+  opening is ignored; Search channels says a failed keyboard on the page.
+- The gear interface is optional in `app.json`: a unit without it installs the app (with a switch off: sound only, no
+  keyboard).
+- Tests: `test_parked.js` pins the 5 s windows itself and four more threshold cases; `mutate_parked.py` has 17 parked
+  mutants; `test_ridetube.js` says `skipped` and fails under `REQUIRE_DIST=1` when the app is not built.
+
 ## App 0.6.72 and service 0.5.80 (local fork, 2026-11-27)
 
 Typing works while driving unless you switch it off, and the car can read a video's title to you.

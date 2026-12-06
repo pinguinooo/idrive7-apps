@@ -34,6 +34,9 @@ const CLAIM = 9, TOUCH = 105, CLOSED = 106;
 // mgu-render/1 (mgu-store native/mgu-render/PROTOCOL.md)
 const X = { MODE: 0x4d520001, GRAB: 0x4d520002, READY: 0x4d520101, STATE: 0x4d520102, CCU: 0x4d520103 };
 const X_MODE_LAYER = 1;
+// what the renderer sends: the least payload each of these has, and the most any message has (they are all small)
+const MIN = { [E.READY]: 12, [E.TICK]: 8, [E.STATS]: 12 };
+const MAX_IN = 4 * 1024 * 1024;
 // IterioDev's numbers, which mgu-render/1 uses: pictures (premultiplied RGBA) and videos (PROTOCOL.md "Video")
 const PICTURE = 10, VIDEO = 13, DROP_VIDEO = 14;
 
@@ -175,56 +178,69 @@ class RenderClient extends EventEmitter {
         this.inbuf = this.inbuf.length ? Buffer.concat([this.inbuf, d]) : d;
         while (this.inbuf.length >= 8) {
             const type = this.inbuf.readUInt32LE(0), len = this.inbuf.readUInt32LE(4);
+            if (len > MAX_IN) {
+                // no renderer message is this long: the stream is out of step. Start again on a new connection
+                this.log.warn('renderd: message of ' + len + ' bytes (type ' + type + '), reconnecting');
+                this.inbuf = Buffer.alloc(0);
+                if (this.sock) this.sock.destroy();
+                return;
+            }
             if (this.inbuf.length < 8 + len) break;
             const p = this.inbuf.slice(8, 8 + len);
             this.inbuf = this.inbuf.slice(8 + len);
-            if (type === X.READY && p.length >= 12) {
-                const caps = p.readUInt32LE(8);
-                this.native = true;
-                this.info = { touch: !!(caps & 1), controller: !!(caps & 2), frontGate: !!(caps & 4) };
-            } else if (type === E.READY) {
-                this.ready = true; this.errLogged = false;
-                this.screen = { w: p.readUInt32LE(4), h: p.readUInt32LE(8) };
-                this.touch = p.length >= 16 && p.readUInt32LE(12) !== 0;
-                this.log.info('renderd: connected, screen ' + this.screen.w + 'x' + this.screen.h +
-                    (this.native ? ', mgu-render/1 ' + JSON.stringify(this.info) : this.opts.native ? ', upstream dialect (no mgu-render/1)' : ''));
-                if (this.native) this._write(this._u32msg(X.MODE, [X_MODE_LAYER]));
-                else if (this.grabbing && this.opts.native) this._write(this._u32msg(M.GRAB, [1]));
-                this.emit('ready', this.screen);
-                // after the app's placement (sent in 'ready'): SHOW again. A SHOW sent before the renderer
-                // knew where the app goes (or before X_MODE) left the first app opened after start blank.
-                if (this.placement) this._sendPlace();
-                if (this.visible) this._write(this._u32msg(M.SHOW, [1]));
-                if (this.native && this.grabbing) this._sendGrab(1);
-            } else if (this.native && type === X.STATE && p.length >= 12) {
-                const on = !!p.readUInt32LE(4), front = !!p.readUInt32LE(8);
-                if (on !== this.onScreen) this.log.info('renderd: ' + (on ? 'on screen' : 'not on screen') + (front ? '' : ' (not in front)'));
-                this.onScreen = on;
-                this.emit('state', { onScreen: on, front });
-            } else if (this.native && type === X.CCU && p.length >= 5) {
-                this.emit('ccu', {
-                    frontSequenceNumberOperatingElement: p[0], frontRotaryEncoderOperation: p.readUInt16BE(1),
-                    frontRotaryEncoderPushButton: p[3], frontRotaryEncoderDeflection: p[4],
-                });
-            } else if (type === E.TICK) {
-                this.waiting = false;
-                this.emit('tick', p.readUInt32LE(0), p.readUInt32LE(4));
-            } else if ((this.claimed || this.native) && type === TOUCH && p.length >= 12) {
-                this.emit('touch', p.readUInt32LE(0), p.readFloatLE(4), p.readFloatLE(8));
-            } else if ((this.claimed || this.native) && type === CLOSED) {
-                this.visible = false;
-                this.emit('closed');
-            } else if (!this.native && type === E.CCU && p.length >= 5) {
-                // the controller event the HMI didn't get (we hold the grab): FrontCCU names
-                this.emit('ccu', {
-                    frontSequenceNumberOperatingElement: p[0], frontRotaryEncoderOperation: p.readUInt16BE(1),
-                    frontRotaryEncoderPushButton: p[3], frontRotaryEncoderDeflection: p[4],
-                });
-            } else if (type === E.STATS) {
-                this.stats = { fps: p.readUInt32LE(0), avgUs: p.readUInt32LE(4), maxUs: p.readUInt32LE(8) };
-                this.emit('stats', this.stats);
-            } else if (type === E.ERROR) {
-                this.log.warn('renderd error: ' + p.toString());
+            try {
+                if (MIN[type] && p.length < MIN[type]) throw new Error(len + ' bytes, ' + MIN[type] + ' expected');
+                if (type === X.READY && p.length >= 12) {
+                    const caps = p.readUInt32LE(8);
+                    this.native = true;
+                    this.info = { touch: !!(caps & 1), controller: !!(caps & 2), frontGate: !!(caps & 4) };
+                } else if (type === E.READY) {
+                    this.ready = true; this.errLogged = false;
+                    this.screen = { w: p.readUInt32LE(4), h: p.readUInt32LE(8) };
+                    this.touch = p.length >= 16 && p.readUInt32LE(12) !== 0;
+                    this.log.info('renderd: connected, screen ' + this.screen.w + 'x' + this.screen.h +
+                        (this.native ? ', mgu-render/1 ' + JSON.stringify(this.info) : this.opts.native ? ', upstream dialect (no mgu-render/1)' : ''));
+                    if (this.native) this._write(this._u32msg(X.MODE, [X_MODE_LAYER]));
+                    else if (this.grabbing && this.opts.native) this._write(this._u32msg(M.GRAB, [1]));
+                    this.emit('ready', this.screen);
+                    // after the app's placement (sent in 'ready'): SHOW again. A SHOW sent before the renderer
+                    // knew where the app goes (or before X_MODE) left the first app opened after start blank.
+                    if (this.placement) this._sendPlace();
+                    if (this.visible) this._write(this._u32msg(M.SHOW, [1]));
+                    if (this.native && this.grabbing) this._sendGrab(1);
+                } else if (this.native && type === X.STATE && p.length >= 12) {
+                    const on = !!p.readUInt32LE(4), front = !!p.readUInt32LE(8);
+                    if (on !== this.onScreen) this.log.info('renderd: ' + (on ? 'on screen' : 'not on screen') + (front ? '' : ' (not in front)'));
+                    this.onScreen = on;
+                    this.emit('state', { onScreen: on, front });
+                } else if (this.native && type === X.CCU && p.length >= 5) {
+                    this.emit('ccu', {
+                        frontSequenceNumberOperatingElement: p[0], frontRotaryEncoderOperation: p.readUInt16BE(1),
+                        frontRotaryEncoderPushButton: p[3], frontRotaryEncoderDeflection: p[4],
+                    });
+                } else if (type === E.TICK) {
+                    this.waiting = false;
+                    this.emit('tick', p.readUInt32LE(0), p.readUInt32LE(4));
+                } else if ((this.claimed || this.native) && type === TOUCH && p.length >= 12) {
+                    this.emit('touch', p.readUInt32LE(0), p.readFloatLE(4), p.readFloatLE(8));
+                } else if ((this.claimed || this.native) && type === CLOSED) {
+                    this.visible = false;
+                    this.emit('closed');
+                } else if (!this.native && type === E.CCU && p.length >= 5) {
+                    // the controller event the HMI didn't get (we hold the grab): FrontCCU names
+                    this.emit('ccu', {
+                        frontSequenceNumberOperatingElement: p[0], frontRotaryEncoderOperation: p.readUInt16BE(1),
+                        frontRotaryEncoderPushButton: p[3], frontRotaryEncoderDeflection: p[4],
+                    });
+                } else if (type === E.STATS) {
+                    this.stats = { fps: p.readUInt32LE(0), avgUs: p.readUInt32LE(4), maxUs: p.readUInt32LE(8) };
+                    this.emit('stats', this.stats);
+                } else if (type === E.ERROR) {
+                    this.log.warn('renderd error: ' + p.toString());
+                }
+            } catch (e) {
+                // a renderer with another layout, or a listener that threw: dropped, the next message still read
+                if (!this.badLogged) { this.badLogged = true; this.log.warn('renderd: bad message (type ' + type + '): ' + (e && e.stack || e)); }
             }
         }
     }

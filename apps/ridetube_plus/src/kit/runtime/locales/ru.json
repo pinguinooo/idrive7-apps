@@ -259,5 +259,16 @@
   "Read aloud": "Читать вслух",
   "Read aloud needs RideTube service 0.5.80": "Для чтения вслух нужна служба RideTube 0.5.80",
   "Read aloud is busy, try again": "Чтение вслух занято, попробуйте ещё раз",
-  "Read aloud failed": "Не удалось прочитать вслух"
+  "Read aloud failed": "Не удалось прочитать вслух",
+  "Picture and Typing while driving are on by default: Settings turns them off": "Изображение и ввод текста во время движения по умолчанию включены: отключаются в настройках",
+  "Collect logs for Claude": "Собрать журналы для Claude",
+  "Collect the car's logs into one file for your phone?": "Собрать журналы автомобиля в один файл для телефона?",
+  "Read-only: nothing on the car changes. Addresses and ids are removed first.": "Только чтение: в автомобиле ничего не меняется. Адреса и идентификаторы удаляются заранее.",
+  "Collect": "Собрать",
+  "To collect them, press Collect logs for Claude in the menu again": "Чтобы собрать, ещё раз нажмите «Собрать журналы для Claude» в меню",
+  "Collecting...": "Сбор…",
+  "3. Save the file, then send it to Claude": "3. Сохраните файл и отправьте его Claude",
+  "The file is kept for {minutes} min": "Файл хранится {minutes} мин",
+  "Downloaded. The file is gone from the car.": "Скачано. Файла больше нет в автомобиле.",
+  "Could not collect the logs: {error}": "Не удалось собрать журналы: {error}"
 }

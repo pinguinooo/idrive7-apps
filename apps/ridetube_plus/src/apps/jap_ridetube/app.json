@@ -2,7 +2,7 @@
   "id": "jap_ridetube",
   "title": "YouTube",
   "description": "Video in the car, a local fork of RideTube 0.6.7 (JustAnotherPU/ridetube, GPL-3.0-or-later), an unofficial client for YouTube, not affiliated with Google or YouTube. Your Home, Subscriptions, Watch later, History and playlists (signed in on the car), search, channels and chapters; the sound through the car's media player, the picture and typing in every gear by default (the Picture while driving and Typing while driving settings; off, only in P at 0 km/h); Read aloud, off by default, says a video's title on its first press (the fork's RideTube service 0.5.80). Needs the jap-ridetube-d tool.",
-  "version": "0.6.72",
+  "version": "0.6.73",
   "license": "GPL-3.0-or-later",
   "vendor": "custom",
   "loggingId": "OAA6",
@@ -13,7 +13,8 @@
     },
     "de.bmw.infrastructure.VehicleInformation": {
       "statusGearboxDrive": "s",
-      "DataPowerTrain2": "s"
+      "DataPowerTrain2": "s",
+      "_optional": "the picture and typing rule with Picture while driving or Typing while driving off (without it: sound only, no keyboard)"
     },
     "de.bmw.infotainment.vehicle.CDS": {
       "statusBattery2": "rs"
@@ -181,6 +182,11 @@
           "button",
           "BTN_LOGS",
           "Send logs to the developer"
+        ],
+        [
+          "button",
+          "BTN_CARLOGS",
+          "Collect logs for Claude"
         ],
         [
           "text",

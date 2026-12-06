@@ -1,4 +1,4 @@
-# Car day safety: YouTube (RideTube fork, jap_ridetube 0.6.72, service jap-ridetube-d 0.5.80)
+# Car day safety: YouTube (RideTube fork, jap_ridetube 0.6.73, service jap-ridetube-d 0.5.81)
 
 The first install of this fork on the G01 X3 (iDrive 7). Parked the whole time, in P, about 30 minutes. Nothing in
 this repo has touched the car yet (written 2026-11-27; Picture while driving, Typing while driving and Read aloud added the
@@ -153,6 +153,41 @@ Only for a later "YouTube" launcher inside the Media menu. Nothing changes on th
       Save the output and send it.
 - Never guess such an id: an app entry under a wrong one can crash MainApp in a loop (rule 1).
 
+## 9a. Collect logs from the car (no SSH)
+
+The car gathers the same read-only evidence `tools/car-logs.sh` reads over root SSH (cluster-render, the apps' logs
+and settings, the Store's logs but never its settings or tokens, mgu-deploy's state, the journal, the processes, the
+head-unit sleep sections) into one `.tar.gz`, and your phone downloads it from the car's own Wi-Fi hotspot. Nothing on
+the car changes but that file (in RAM, under `/run`) and one firewall rule while it is offered. It needs app 0.6.73
+with service 0.5.81 or newer (the menu entry shows only with a service that has it). Parked, in P.
+
+- [ ] If your phone's hotspot is giving the car internet, turn it off: this needs no internet, and the phone must join
+      the car's Wi-Fi instead.
+- [ ] Open **YouTube** (RideTube) > menu (the account circle, top right) > **Collect logs for Claude**. The page
+      asks "Collect the car's logs into one file for your phone?": press **Collect**. (Where the HMI draws the screen
+      there are no buttons: press **Collect logs for Claude** in the menu again.)
+- [ ] "Collecting..." for up to about a minute and a half, then a QR code with three steps and "turns off by itself
+      in 10 min". If it says "Waiting for the car's Wi-Fi hotspot": turn on the car's own Wi-Fi hotspot in iDrive; the
+      file is kept for the 10 minutes and the code shows once the hotspot has its address.
+- [ ] On the phone: join the car's Wi-Fi hotspot (its name and password are in the car's hotspot settings), then scan
+      the code with the camera. The page "Car logs for Claude" opens: tap **Download the logs**, then **Save
+      car-logs-<date>.tar.gz** (iPhone: Download, it goes to Files > Downloads).
+- [ ] The car screen says "Downloaded. The file is gone from the car." Send the file to Claude (AirDrop it to the Mac,
+      or message it). Then turn your phone's hotspot back on if the car needs internet.
+- If the page says why not ("Could not collect the logs: ..."): photo it and send it. "the control socket is open to
+  every app" means the service does not know the app's uid yet: close YouTube, open it again, try once more.
+- Afterwards, what should be true (the page saying "Downloaded" is the app's view; these prove it, read-only, if you are
+  on SSH anyway for another step):
+  - [ ] the file is gone: `ls -la /run/jap-ridetube-d/` lists only `ctl.sock`, `ytd.pid` (and `remote.sock` while the
+        phone remote is on), no `car-logs-*`;
+  - [ ] the firewall rule is gone: `nft -a list chain ip filter input | grep -c jap-ridetube-d-logs` prints 0;
+  - [ ] nothing new open on `/var/opt`: `for p in /proc/[0-9]*; do ls -l $p/fd 2>/dev/null; done | grep -E 'car-logs|/var/opt/jap-ridetube-d'`
+        prints nothing (or only `ytdec.log` while a video is up). Without SSH: collect a second time and look at that
+        archive's `commands.txt`, section "files open on /var/opt": no `car-logs` and no `/var/opt/jap-ridetube-d` line
+        but `ytdec.log` with a video up.
+- Undo: none needed. The file goes by itself after one download or 10 minutes, at Turn off, and when the service
+  stops; the next start deletes one a crash left.
+
 ## 10. Stop at once (Close, then Store > YouTube > Remove) if
 
 - with Picture while driving **off**, the picture shows in N, D or R, or while the car rolls (on, it is meant to);
@@ -188,3 +223,5 @@ Only for a later "YouTube" launcher inside the Media menu. Nothing changes on th
 | Install from a stick with the SDK generated on the car | Untested: Step C (the Store's documented `oap/` route and its deploy tool's package preparation) |
 | Sound, title and picture on the media screen and cluster | Untested on this car: Step G |
 | The no-internet note follows the Store's uplink | Proven against a status file; untested with the real uplink: Step F |
+| Collect logs for Claude: car-logs.sh's files and sleep sections, read-only, into one `.tar.gz` (never a link, a hard link, an odd name, the Store's settings or tokens), redacted, capped (4 MiB a file, 24 MiB of files, 20 s a command, 90 s in all, a hung command killed and named); served once (the token in the URL fragment, 401, 429 after 10 wrong), off after the download or 10 minutes; the file deleted and the rule removed on every way out | Proven against fakes on Node 8: idrive7-apps `test/ridetube_plus/carlogs.test.js` (a copy of a unit's files, a fake firewall and fake commands) and `carlogs_page.test.js`, and the app's page in `kit/tools/test_ridetube.js` |
+| The unit's own commands on this firmware (systemctl, journalctl, ps, df, dmesg, pidof), the car hotspot's address on `wlan_bridge`, the rule letting the phone in, the phone's browser saving the file | Untested: section 9a |

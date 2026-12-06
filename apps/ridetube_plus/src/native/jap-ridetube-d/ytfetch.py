@@ -2275,14 +2275,81 @@ def request_cmd():
 # ---------------------------------------------------------------- yt-dlp updates
 # YouTube changes break yt-dlp now and then, and a fixed yt-dlp is out within days; the one in ytdlp.pyz waits for the
 # next RideTube service. update fetches the newest yt-dlp release itself, as the fetch uid: the official zipapp,
-# checked against the release's SHA2-256SUMS, repacked as tools/build_pyz.sh does (yt_dlp, yt_dlp_ejs and
+# checked against the release's signed SHA2-256SUMS, repacked as tools/build_pyz.sh does (yt_dlp, yt_dlp_ejs and
 # __main__.py, precompiled for this Python), loaded once in a child, then named in <cache-dir>/pyz/current.json. The
 # daemon passes that as --pyz; ytdlp.pyz stays the fallback. Nothing is fetched when the newest is not newer than both.
+# The sums come from the same place as the zipapp, so they vouch for it only once their own signature
+# (SHA2-256SUMS.sig) checks against yt-dlp's release signing key, pinned here (YTDLP_KEY). No gpg on the car and none
+# needed: an OpenPGP RSA signature is a hash and one modular power (pgp_verify). No signature, another kind of one,
+# or another key (yt-dlp changing its key): no update, ytdlp.pyz stays, until a service that pins the new key.
 
 RELEASES = 'https://github.com/yt-dlp/yt-dlp/releases'
 YTDLP_VERSION_RE = re.compile(r'^\d{4}\.\d{2}\.\d{2}(\.\d+)?$')
 ZIPAPP_MAX = 32 << 20      # the zipapp is ~3 MiB
 SUMS_MAX = 64 << 10
+SIG_MAX = 4 << 10          # the signature is 566 bytes
+# yt-dlp's release signing key (github.com/yt-dlp/yt-dlp, public.key; README "Verifying the release"): RSA 4096,
+# fingerprint AC0CBBE6848D6A873464AF4E57CF65933B5A7581. Its modulus and exponent:
+YTDLP_KEY = (int(
+    'f4ac5f738c63c0b74b6196de42d5e6f371c0155fb35bd6ff9ea908e4f961197531135428375803399e002b947766fdf66acd480e'
+    'fa9018ac1eb418a7a0edf7d40dff92d1714a11975e44b61e01aaaa2a14a26d56a50e3bce04ecedbb75bad3b1cb113400a80ef04c'
+    'fb88b765aa9a92fad0d21ccabdbb2f1aa681d37798dbd9da22cef9b3f49ca47f0be3e013d1f8cadcb00dad76cccc7a3e66429d53'
+    '8e3aee97644166754c71750f5f143a9df4b701298d8b0ce712628d6c698d185a26561edcd5a19bb590ece39d2e458eaff204724b'
+    '2260c7ee93711e6eecfcf9dababa66405b4316bba4b7eda58439e9294986aff23fdc81ea1ff5fef673e84b8ba2a90e47a5b941f0'
+    '12bee167e96a2120ef92e7bee38f7d920f298c976bfd00ed0a2333080eac3f3ca334fe54290a92427e8a35d9ee01cd8e67016947'
+    '4a2bb7c320439823adcbc9ce905a41904e28057df4945d61c308ef5a5cd84fdde8ea15680632d094b2b6e4709916b9663bab9011'
+    'cbfd391db48cdcae0353d7aab67c66895d5643c9d7b88f49809411be1e4f4e49f2e4bb71ab3726aaf58ef538c705baecd7804f10'
+    'ef5f717c4a2ff08505bcd70d2bef02002b76aaa53289dc43fca271395f2faab327c10a162a96d7840c4dd027e92bae653a1d5c24'
+    'e2227c284fb5a38ee14f28a76f7c7d463f86e7a9dcd39f32f10920c812d7f27cfb085fef4623b26493fcd98d', 16), 65537)
+# OpenPGP hash id -> hashlib name, the DER DigestInfo that precedes the digest (RFC 8017, 9.2)
+PGP_HASH = {8: ('sha256', '3031300d060960864801650304020105000420'), 9: ('sha384', '3041300d060960864801650304020205000430'),
+            10: ('sha512', '3051300d060960864801650304020305000440')}
+
+
+def pgp_verify(sig, data, key):
+    """sig: a detached OpenPGP signature as gpg --detach-sign writes it (binary: one version 4 RSA signature packet
+    over a binary document, RFC 4880) of data, made by key (n, e). Returns nothing; ValueError when sig is not
+    exactly that or was not made by key over data."""
+    import hashlib
+    n, e = key
+    bad = ValueError('SHA2-256SUMS.sig: not a signature of these sums by the yt-dlp release key')
+    if len(sig) < 16 or not sig[0] & 0x80:
+        raise bad
+    if sig[0] & 0x40:                      # a new-format header: the tag, then a length of 1, 2 or 5 bytes
+        tag, p, ln = sig[0] & 0x3f, 2, sig[1]
+        if 192 <= ln < 224:
+            p, ln = 3, ((ln - 192) << 8) + sig[2] + 192
+        elif ln == 255:
+            p, ln = 6, int.from_bytes(sig[2:6], 'big')
+        elif ln >= 224:
+            raise bad
+    else:                                  # an old-format header: the tag, and how many length bytes follow
+        tag, p = (sig[0] >> 2) & 15, 1 + (1 << (sig[0] & 3))
+        if p > 5:
+            raise bad
+        ln = int.from_bytes(sig[1:p], 'big')
+    body = sig[p:]
+    # version 4, of a binary document, RSA, a hash we know; then the hashed and the unhashed subpackets, the
+    # digest's first two bytes and the signature as one big number
+    if tag != 2 or len(body) != ln or ln < 12 or body[0] != 4 or body[1] != 0 or body[2] not in (1, 3) or body[3] not in PGP_HASH:
+        raise bad
+    hashed = 6 + int.from_bytes(body[4:6], 'big')
+    if hashed + 2 > ln:
+        raise bad
+    q = hashed + 2 + int.from_bytes(body[hashed:hashed + 2], 'big') + 2
+    if q + 2 > ln:
+        raise bad
+    s = int.from_bytes(body[q + 2:], 'big')
+    name, der = PGP_HASH[body[3]]
+    h = hashlib.new(name, data)
+    h.update(body[:hashed] + b'\x04\xff' + hashed.to_bytes(4, 'big'))
+    t = bytes.fromhex(der) + h.digest()
+    k = (n.bit_length() + 7) // 8
+    # the whole padded block compared (EMSA-PKCS1-v1_5), never parsed. (The unhashed subpackets, gpg's note of whose
+    # key it is, are the one part a signature does not cover.)
+    if (body[q - 2:q] != h.digest()[:2] or int.from_bytes(body[q:q + 2], 'big') != s.bit_length() or s >= n
+            or pow(s, e, n).to_bytes(k, 'big') != b'\x00\x01' + b'\xff' * (k - len(t) - 3) + b'\x00' + t):
+        raise bad
 
 
 def ytdlp_version_key(v):
@@ -2433,8 +2500,12 @@ def update(a):
     app = os.path.join(work, 'yt-dlp')
     try:
         download(f'{releases}/download/{latest}/SHA2-256SUMS', app + '.sums', SUMS_MAX, ctx, 30)
-        with open(app + '.sums', encoding='utf-8', errors='replace') as f:
-            want = [ln.split()[0].lower() for ln in f if len(ln.split()) == 2 and ln.split()[1].lstrip('*') == 'yt-dlp']
+        download(f'{releases}/download/{latest}/SHA2-256SUMS.sig', app + '.sig', SIG_MAX, ctx, 30)
+        with open(app + '.sums', 'rb') as f, open(app + '.sig', 'rb') as g:
+            sums = f.read()
+            pgp_verify(g.read(), sums, YTDLP_KEY)   # (the bytes checked are the bytes read below)
+        want = [ln.split()[0].lower() for ln in sums.decode('utf-8', 'replace').splitlines()
+                if len(ln.split()) == 2 and ln.split()[1].lstrip('*') == 'yt-dlp']
         if len(want) != 1:
             raise ValueError('no yt-dlp line in SHA2-256SUMS')
         if download(f'{releases}/download/{latest}/yt-dlp', app, ZIPAPP_MAX, ctx, 300) != want[0]:
@@ -2449,7 +2520,7 @@ def update(a):
     except (OSError, ValueError) as e:
         shutil.rmtree(work, ignore_errors=True)
         fail(f'yt-dlp {latest}: {e}')
-    for n in (app, app + '.sums'):
+    for n in (app, app + '.sums', app + '.sig'):
         os.remove(n)
     tmp = os.path.join(root, 'current.json.tmp')
     with open(tmp, 'w') as f:

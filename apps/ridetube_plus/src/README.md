@@ -4,9 +4,9 @@
 
 A local fork of RideTube for one BMW G01 X3 (iDrive 7), modified 2026-11-27. Upstream: `JustAnotherPU/ridetube` at
 commit `fbd895390e56c15d42774b4ad6e34e9ad7e3b58a` (main, 2026-11-26, "README: link the write-up"), app 0.6.7. This
-repository has no remote and is not published. App version 0.6.72, app id `jap_ridetube` (kept: the service
-`jap-ridetube-d` only answers that id). Service: upstream's works for everything but Read aloud, which needs this
-fork's `jap-ridetube-d` 0.5.80 (upstream 0.5.8 plus `say` / `hush`).
+repository has no remote and is not published. App version 0.6.73, app id `jap_ridetube` (kept: the service
+`jap-ridetube-d` only answers that id). Service: upstream's works for everything but Read aloud and Collect logs for
+Claude, which need this fork's `jap-ridetube-d` 0.5.81 (upstream 0.5.8 plus `say` / `hush` and `collect_logs`).
 
 What changed against upstream:
 
@@ -48,6 +48,14 @@ What changed against upstream:
 - **No internet** (the car has no cellular data of its own here; a phone hotspot joined through the MGU Store's
   Wi-Fi): when the Store's uplink (`/run/mgu-uplink/status.json`) says it is not online, pages say "No internet:
   connect the phone hotspot" with the uplink's reason, and the page loads again once it is back.
+- **Collect logs for Claude** (2026-12, a menu entry; this fork's service 0.5.81, cap `carlogs`): the car gathers, read-only,
+  what idrive7-apps' `tools/car-logs.sh` reads over root SSH (cluster-render, the apps' logs and settings, the Store's
+  logs, mgu-deploy's state, the journal, the processes, the head-unit sleep sections) into one `.tar.gz` on `/run`,
+  redacted as a log report, and serves it once to a phone on the car's own Wi-Fi hotspot: the page shows a QR code,
+  the phone downloads the file, the car deletes it (or after 10 minutes). No SSH into the car. Code:
+  `apps/jap_ridetube/carlogs.js`, `native/jap-ridetube-d/carlogs.js` (`collect_logs` in `ytd.js`); tests:
+  `kit/tools/test_ridetube.js` and idrive7-apps' `test/ridetube_plus/carlogs*.test.js`. Steps:
+  [docs/CAR-DAY-SAFETY.md](docs/CAR-DAY-SAFETY.md), "Collect logs from the car".
 - The app's title on the car is "YouTube".
 
 Not possible on iDrive 7: a separate source named "YouTube" in the car's Media menu. Apps cannot register a new
@@ -222,6 +230,19 @@ node kit/tools/test_runtime.js && node kit/tools/test_life.js && node kit/tools/
 (cd native/ytdec && make test && make target)     # make target needs Docker
 node tools/test_sequences.js --seed 1     # command sequences against the service (stop, quality, pause, seek during a start)
 tools/check_node8.sh     # the car runs ytd.js and the app on Node 8: node --check in the node:8 image (Docker)
+```
+
+`kit/tools/test_ridetube.js` runs the app itself (the picture and typing rules, Read aloud, the saved settings) only
+against a built `dist/jap_ridetube`, and `build.py` wants an `oap-sdk` folder, which is not in this repository. Without
+the build those tests say `skipped`, the last line counts them, and `REQUIRE_DIST=1 node kit/tools/test_ridetube.js`
+fails instead; `python3 tools/mutate_parked.py . --app` needs the build too. For the tests alone (never for a package
+that goes on a car) a placeholder SDK is enough, since the stubbed head unit never loads it:
+
+```sh
+mkdir -p oap-sdk && echo 'module.exports = {};' > oap-sdk/index.js \
+  && echo '{"name": "oap-sdk", "version": "0.0.0-placeholder", "main": "index.js"}' > oap-sdk/package.json
+python3 kit/tools/build.py jap_ridetube && REQUIRE_DIST=1 node kit/tools/test_ridetube.js
+python3 tools/mutate_parked.py . && python3 tools/mutate_parked.py . --app
 ```
 
 A release needs an `oap-sdk` folder extracted from a BMW app you own (`node kit/tools/extract_sdk.js

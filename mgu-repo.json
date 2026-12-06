@@ -23,7 +23,7 @@
       "manifest": "store.json",
       "icon": "icon.png",
       "mguHmi": ["ID7"],
-      "requires": { "jap-ridetube-d": "0.5.80", "mgu-render": "0.6.11", "mgu-inputgate": "1.0.0" },
+      "requires": { "jap-ridetube-d": "0.5.81", "mgu-render": "0.6.11", "mgu-inputgate": "1.0.0" },
       "build": {
         "python": "apps/ridetube_plus/src/kit/tools/build.py",
         "args": ["{id}"],

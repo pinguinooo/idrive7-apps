@@ -139,8 +139,12 @@ last look; only with the uplink's lease and not while a play is preparing. `upda
 
 1. reads the newest release's tag from where `https://github.com/yt-dlp/yt-dlp/releases/latest` redirects, and stops
    when it is not newer than both `ytdlp.pyz` and the last update;
-2. downloads that release's `SHA2-256SUMS` and its `yt-dlp` zipapp (at most 32 MiB) and checks the zipapp's sha256
-   against the `yt-dlp` line, and that the zipapp says that version;
+2. downloads that release's `SHA2-256SUMS` and `SHA2-256SUMS.sig` and checks the signature against yt-dlp's release
+   signing key, pinned in `ytfetch.py` (`YTDLP_KEY`, RSA 4096, fingerprint
+   `AC0CBBE6848D6A873464AF4E57CF65933B5A7581`; the check is plain Python, the car has no gpg). No signature, or
+   one by another key (yt-dlp changing its key too): no update, `ytdlp.pyz` stays, until a service pins the new key;
+   then downloads the `yt-dlp` zipapp (at most 32 MiB) and checks its sha256 against the `yt-dlp` line, and that the
+   zipapp says that version;
 3. repacks it as `tools/build_pyz.sh` does (`yt_dlp`, `yt_dlp_ejs` and `__main__.py` only, no native code, every
    module precompiled), at nice 10;
 4. imports it in a fresh mgu-python (as `check.sh` does), then names it in `cache/ytdlp/pyz/current.json`
@@ -174,7 +178,7 @@ App → daemon (every `case` of `onLine` in `ytd.js`, no more, no fewer: `test_y
 
 | cmd | |
 |---|---|
-| `{"cmd":"hello","app":"0.4.0","lang":"ru","region":"RU"}` | → `hello` `{service, caps, clock?}`. `lang` (`^[a-z]{2}$`) and `region` (`^[A-Z]{2}$`) are optional; one that does not match is dropped (logged), never refused. Both hold for this connection only, kept for the `hl` / `gl` of its feed, search and related requests. `caps` lists only what this build really answers, from the frozen names `health`, `related`, `hist`, `ytdlp`, `remote`, `proxy`, `stream`, `download`; this build: `related`, `hist`, `health`, `remote`, `ytdlp`, `download`, `proxy`, and `stream` where the videos go to RAM (below, "Videos in RAM"); this fork adds `say` where `tts.js`, its voice data and jap-node22 are on the car. A service older than 0.4.0 answers `error` `unknown cmd hello`: the app reads that as no caps |
+| `{"cmd":"hello","app":"0.4.0","lang":"ru","region":"RU"}` | → `hello` `{service, caps, clock?}`. `lang` (`^[a-z]{2}$`) and `region` (`^[A-Z]{2}$`) are optional; one that does not match is dropped (logged), never refused. Both hold for this connection only, kept for the `hl` / `gl` of its feed, search and related requests. `caps` lists only what this build really answers, from the frozen names `health`, `related`, `hist`, `ytdlp`, `remote`, `proxy`, `stream`, `download`; this build: `related`, `hist`, `health`, `remote`, `ytdlp`, `download`, `proxy`, and `stream` where the videos go to RAM (below, "Videos in RAM"); this fork adds `say` where `tts.js`, its voice data and jap-node22 are on the car, and `carlogs` (`collect_logs`). A service older than 0.4.0 answers `error` `unknown cmd hello`: the app reads that as no caps |
 | `{"cmd":"status"}` | → `state` (and `time` when known) |
 | `{"cmd":"search","q":".."}` | → `results` (InnerTube), or `error` `empty search` / `search offline` |
 | `{"cmd":"thumb","id":".."}` | → `thumb` (cache `thumb.rgba` first, else `thumb.js` on the car; nothing if neither works, or if the length is neither 57600 nor 230400) |
@@ -201,6 +205,7 @@ App → daemon (every `case` of `onLine` in `ytd.js`, no more, no fewer: `test_y
 | `{"cmd":"related","id":".."}` | 0.4.0, cap `related`: → `{"ev":"related","id","items":[item]}` (the TVHTML5 watch-next tiles, the video itself left out, ≤ 100; kept 10 min per video and language) or `{"ev":"related","id","error"}` (`bad id`, `related offline`) |
 | `{"cmd":"ytdlp","auto":bool}` | 0.4.1, cap `ytdlp` (WP6): `auto` optional (sets the self-update on or off, kept in `state/ytdlp.json`) → `{"ev":"ytdlp","auto","version","bundled","checking"}`, also after each look for a newer yt-dlp (above, "On the car, between releases"). `version`: the yt-dlp fetches use; `bundled`: `ytdlp.pyz`'s, known after the first look |
 | `{"cmd":"remote","on":bool,"lang"?}` | 0.4.1, cap `remote` (WP9): the phone remote on or off (below, "Phone remote"); `lang` the app's language for the phone page (`en fr nl de es it pt ru zh-CN`, anything else: `en`) → `{"ev":"remote","on","url","expires"}`: `url` `http://<hotspot address>:8471/#<token>` while on and the hotspot has an address, else null; `expires` the seconds left; `error` (with `on` false) when it could not be turned on. `on` not a bool: only that event. Off by default; off again after 1 hour with no phone action, when the app goes away, when its server stops and at exit |
+| `{"cmd":"collect_logs","on":bool}` | this local fork (2026-12), cap `carlogs`: Collect logs for Claude (below, "Collect logs for Claude"): `on` true collects the car's logs read-only into one `.tar.gz` on `/run` and serves it once to a phone on the hotspot; false turns it off (the file deleted, the rule removed); `on` not a bool: only the state → `{"ev":"carlogs","state":"off\|collecting\|ready\|done\|error"}`, `ready` with `url` (`http://<hotspot address>:8472/#<token>`, null while the hotspot has no address), `expires` (seconds left), `size`, `files`; `error` with `error`. Refused while `ctl.sock` is shared with every app. Off after one download (`done`) or 10 minutes, and at exit |
 | `{"cmd":"library"}` | 0.5.0, cap `download`: → `library` (below) |
 | `{"cmd":"download","id":"..","meta":{"title","channel","duration_s"},"quality":q}` | 0.5.0, cap `download`: keeps the video on the car (`cache/saved/<id>`, root's) → `library`. Fetched one at a time by `ytfetch.py fetch` as the fetch uid, into the video's folder as a play fetches it, at `quality`'s height (as `play`); never while a play starts, plays or is paused (a play stops the download, which starts again from scratch later), and only with 4 GB free in the cache's file system (else its item says `not enough space`). After 3 failures (1 for a refused video) it is given up: `download failed` (asked again: tried again). Kept until `remove`: the cleanup after a play and the thumbnails' cap skip it. A downloaded video plays from its files, with no network. `meta` (the tile's) names it until the fetch's own `meta.json` |
 | `{"cmd":"remove","id":".."}` | 0.5.0, cap `download`: forgets the download, stops it if it is being fetched, deletes its files (the one playing: once it stops) and its thumbnail → `library` |
@@ -247,6 +252,7 @@ Daemon → app:
 - 0.4.0 / 0.4.1, cap-gated: `{"ev":"health",..}`, `{"ev":"related",..}`, `{"ev":"ytdlp",..}` (shapes in the table).
 - 0.5.80 (this local fork), cap `say`: `{"ev":"say","state":"speaking|done|busy|error","msg"?}` (in the table, `say`).
 - 0.5.3, cap `proxy`: `{"ev":"proxy","mode":"store|off","store":bool}`, the answer to `proxy` and whenever a proxy is set or cleared in the Store (the table).
+- this local fork, cap `carlogs`: `{"ev":"carlogs","state",..}` (in the table, `collect_logs`).
 - 0.4.1: `{"ev":"remote","on","url","expires"}` (above); `{"ev":"remote_do","do":"search|play","q"|"id"}`: a phone action
   the app carries out itself (the parked rule and the screen stay the app's): `q` a search (≤ 200 characters), `id` a
   video id (`ID_RE`), both checked again by root. Not yet implemented: `{"ev":"net","proxy","ok"}`.
@@ -441,7 +447,7 @@ daemon then posts one report and the app shows the code the relay answers. Nothi
   watch history, sign the account in or out).
 - Root does not walk, chown or write below a folder the fetch uid owns (a symlink planted there could point root
   anywhere): SponsorBlock answers sit in root's `cache/.sb/` (0700), yt-dlp's `ytdlp/info/` is made and pruned by
-  the fetcher itself, and a video's folder is emptied by its owner (`rm -rf` as that uid; rm never runs as root, and a
+  the fetcher itself, and a video's folder is moved into `.trash` beside it at once, then emptied there by its owner without the daemon waiting (`rm -rf` as that uid; a start empties what was left; rm never runs as root, and a
   folder owned by an app's uid is refused) before root removes the empty folder. Root still touches these folders in a few places:
   - it reads `meta.json` and `thumb.rgba` there, only as regular files that are not symlinks, size-capped, opened
     non-blocking (a FIFO or a link to `/dev/zero` counts as missing);
@@ -488,6 +494,36 @@ JSON block of the page that its script reads. The trust boundaries:
   200 characters) and carries it out as a tap would (the parked rule, the screen).
   The remote cannot be turned on while `ctl.sock` is shared with every app (else any app could open the port).
 
+## Collect logs for Claude (`carlogs.js`, this local fork, 2026-12)
+
+The car gathers, read-only, the evidence idrive7-apps' `tools/car-logs.sh` reads over root SSH (cluster-render's
+status, log, guard, settings and version, the apps' logs and settings, the Store's logs, mgu-deploy's state, the
+journal, the processes, the head-unit sleep sections) into one `.tar.gz` and serves it once to a phone on the car's own
+hotspot, so nobody has to SSH into the car. `carlogs.js` has the details in its header. The trust boundaries:
+
+- **What is read.** A collector child (`node carlogs.js collect`, root, `env {}`, its own process group, killed at
+  120 s) reads car-logs.sh's list: each file only when it is a plain regular file under a plain name (no symlink at
+  its end, `O_NOFOLLOW`; an app's file only from that app's own folder, no link on the way, one name only, and the
+  kernel's name for the opened file, `/proc/self/fd`, still in that folder: a link swapped in meanwhile is caught), apps only
+  from a registry that is MainApp's (as `regOk`), never the Store's settings or tokens. The newest 4 MiB of a file,
+  24 MiB of files in all. Each file is opened, read and closed at once: nothing stays open on `/var/opt`. The
+  commands are car-logs.sh's read-only ones (never `cluster-render status`), without a shell, two at a time, each under
+  20 s and the whole run under 90 s: a hung one is killed and named in `commands.txt`.
+- **What leaves.** Every text goes through `redactLog` (as a log report: the account, the Store's proxy, titles and ids
+  the daemon knows, tokens, public addresses, VINs, e-mails, URL paths) and MAC addresses are masked; the sleep
+  sections' `boot_id` and `uptime_s` lines stay whole. The archive (`/run/jap-ridetube-d/car-logs-<UTC>.tar.gz`, tmpfs,
+  never `/var/opt`) is root's 0600 until it is served, then 0400 for the web uid; it is deleted once downloaded, at
+  off, after 10 minutes, at exit, and at the next start if a crash left it.
+- **The hotspot to the HTTP server.** As the phone remote's: a child (`node carlogs.js serve`) under the same **web
+  uid** (picked and kept in `state/uids.json` the first time either is used), no groups, `env {}`, cwd `/`, on 127.0.0.1
+  and `wlan_bridge`'s IPv4 address only, port 8472. One firewall rule with its own tag (`comment
+  "jap-ridetube-d-logs"`), only while the child holds the port on the hotspot address; tagged rules are removed at
+  every on, off, start and exit (the phone remote's rule is never touched). `GET /` is a static page (no external
+  assets, CSP with its script's hash) that reads the token from the URL fragment and fetches `GET /car-logs.tar.gz`
+  with `Authorization: Bearer <token>` (128 random bits, new each time, compared in constant time). One whole download,
+  then 404 and off; 10 wrong tokens from an address: 429 until off (the right one always passes); one download at a time.
+- **The app to root.** `collect_logs` comes only over `ctl.sock` and is refused while it is shared with every app.
+
 ## Build and test
 
     node test/test_ytd.js           # fake someip, fake ytdec, fake fetcher, fake youtube.com, fake nft (the phone remote)
@@ -504,7 +540,7 @@ JSON block of the page that its script reads. The trust boundaries:
 (→ `build/tts/`: eSpeak NG and lamejs from their pinned npm tarballs, sha512-checked, the voice data cut to the ten
 languages; nothing of either kept in the repository), `tools/vendor_jpeg.sh` when `vendor/jpeg-js/` is missing, the three tests, copies ytdec into `build/`,
 then packs with the MGU Store's `deploy/hu artifact` (`MGU_STORE`; `SOURCE_DATE_EPOCH`: the last commit).
-`tools/vendor_jpeg.sh` fetches the pinned jpeg-js tarball (BSD-3-Clause) from the npm registry,
+`tools/vendor_jpeg.sh` fetches the pinned jpeg-js tarball (BSD-3-Clause; its decoder Apache-2.0) from the npm registry,
 checks its sha512 and keeps only `lib/decoder.js` and `LICENSE`.
 
 Requires (catalog `requires`, installed first): mgu-deploy 0.7.0, mgu-python 1.0.2, jap-node22 22.23.4,

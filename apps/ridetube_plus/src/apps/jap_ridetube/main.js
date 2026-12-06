@@ -39,10 +39,13 @@
  *         while something plays), so the pages reach the screen's bottom. Where the HMI runs the screen: all five
  *         (Play/Pause, -10 s, +10 s, the list / Now playing, Search), and the header has the page tabs (G.frame).
  *   MAIN  HMI menu (the Search page's Menu): the HMI's speller, Now playing, Results, Home, Subscriptions, Watch later, Playlists, recent
- *         searches / suggestions, then Sign in / Sign out (pressed twice), Send logs to the developer.
+ *         searches / suggestions, then Sign in / Sign out (pressed twice), Send logs to the developer, Collect logs for Claude.
  *   logs  (a VIEW page) Send logs to the developer: from the menu or the player's error screen. Asks first (Send /
  *         Cancel; where the HMI runs the screen, the menu entry pressed again sends), then "Sending...", then the
  *         code the service's log relay answered (to quote in a GitHub issue) or why it was not sent.
+ *   carlogs (a VIEW page, this fork, cap carlogs) Collect logs for Claude (carlogs.js): the car's logs gathered read-only
+ *         into one file the car serves once to a phone on its Wi-Fi hotspot. Asks first, "Collecting...", the QR code
+ *         of the file's URL with the minutes left, then "Downloaded" or why not.
  *   clock (a VIEW page) the wrong-clock warning: the service skips the certificate dates while the head unit's clock is
  *         wrong (hello's clock). Shown once an app session, the first time a page is drawn, until OK (or any page).
  *         The menu's info line keeps a short "Wrong clock" while it lasts.
@@ -83,7 +86,7 @@ const { HMI } = require('./kit/display');
 const Parked = require('./kit/parked');
 const { Touchpad, TouchMode, MODE: PAD_MODE } = require('./kit/touchpad');
 const { Ctl, Model, clock, SOCKET, FEEDS, SHELF_MAX, followStoreProxy, PICTURE, TYPING, READ, migrateSettings, drivingGate } = require('./yt');
-const { spell } = require('./speller');
+const { spell, OPEN_MS } = require('./speller');
 
 const W = 1600, H = 520;
 const BOX = { x: 12, y: 38, w: 1576, h: 432 };          // the video, in the page's visible part (y 38..520)
@@ -191,7 +194,7 @@ mgu.run({
             if (mode === 'clock' && m !== 'clock') clockSeen = true;
             if (m !== mode) { dirty = true; if (laid.mode === mode && laid.where[focusKey]) backKey[mode] = focusKey; }   // (a tile of this page)
             mode = m;
-            if (m !== 'player' && m !== 'logs' && m !== 'clock' && m !== 'news' && m !== 'signin') browse = m; else if (m === 'player') wake();
+            if (m !== 'player' && m !== 'logs' && m !== 'clock' && m !== 'news' && m !== 'signin' && m !== 'carlogs') browse = m; else if (m === 'player') wake();
             openFeed(); sync(); labels();
         }
         function goBack(m) {
@@ -200,12 +203,14 @@ mgu.run({
             if (backKey[m] && ctx.focus) ctx.focus(backKey[m]);
         }
         let remote = null;   // the phone remote page (cap remote; below, with the other pages)
+        let carlogs = null;  // Collect logs for Claude (cap carlogs, this fork; below, with the other pages)
         ctl.on('up', () => { model.setConnected(true); changed(); });
-        ctl.on('down', () => { model.setConnected(false); if (remote) remote.down(); changed(); });
+        ctl.on('down', () => { model.setConnected(false); sayOld = false; if (remote) remote.down(); if (carlogs) carlogs.down(); changed(); });
         ctl.on('msg', (m) => {
             model.onMsg(m);
             if (m.ev === 'hello') model.loop(repeatOn());   // Repeat holds per connection on the service: said again on each hello
             if (remote) remote.onMsg(m);
+            if (carlogs) carlogs.onMsg(m);
             if (m.ev === 'error') log.warn('jap-ridetube-d: ' + m.msg);
             if (m.ev === 'say' && (m.state === 'busy' || m.state === 'error')) flash(translate(m.state === 'busy' ? 'Read aloud is busy, try again' : 'Read aloud failed'));
             if (m.ev === 'state') log.info('jap-ridetube-d: ' + m.state + (m.id ? ' ' + m.id : ''));
@@ -284,16 +289,29 @@ mgu.run({
         }
         // the HMI's speller (Typing while driving on, or in P: the parked rule, whatever Picture while driving says): from
         // the menu (an error or why not in its info line), or the Search page (left without a search: back on the page)
+        // one keyboard call at a time: a press while one is still getting to the keyboard (speller.js answers within its
+        // OPEN_MS) is ignored, so presses on a slow HMI do not stack calls. null: ignored
+        let spellAt = 0;
+        function openSpell(title) {
+            if (Date.now() - spellAt < OPEN_MS) return null;
+            spellAt = Date.now();
+            const p = spell(ctx.app, title, () => !noTyping());   // (asked again when the keyboard is about to open: the car may have left P while the HMI got there)
+            const over = () => { spellAt = 0; };
+            p.then(over, over);
+            return p;
+        }
         function typeSearch(fromPage) {
             if (noTyping()) {
                 if (fromPage) flash(translate('Typing works only in P (Park)'));
                 else ui.text('MAIN_INFO', translate('Typing works only in P (Park)'), 0, 'Text', { literal: true });
                 return Promise.resolve();
             }
-            return spell(ctx.app, translate('Search videos'))
+            const typing = openSpell(translate('Search videos'));
+            if (!typing) return Promise.resolve();
+            return typing
                 .then((t) => { if (!search(t) && fromPage) ui.open('VIEW'); })
                 .catch((e) => {
-                    const why = translate('The keyboard did not open: ') + (e.message || e);
+                    const why = e && e.gate ? translate('Typing works only in P (Park)') : translate('The keyboard did not open: ') + (e.message || e);
                     log.warn('speller: ' + (e.message || e));
                     if (fromPage) { flash(why); ui.open('VIEW'); } else ui.text('MAIN_INFO', why, 0, 'Text', { literal: true });
                 });
@@ -326,6 +344,17 @@ mgu.run({
             show('logs');
         }
         ui.onClick('BTN_LOGS', () => { openLogs(); ui.open('VIEW'); });
+        // Collect logs for Claude (cap carlogs, this fork): the page asks first; pressed again there where the HMI runs the
+        // screen (no Collect button drawn), collects
+        let carlogsFrom = 'home';
+        ui.onClick('BTN_CARLOGS', () => {
+            if (!model.can('carlogs') || !carlogs) return;
+            const hmiScreen = !(ctx.display && ctx.display.own && ctx.display.own());
+            if (hmiScreen && mode === 'carlogs' && carlogs.asking()) carlogs.collect();
+            else { if (mode !== 'carlogs') carlogsFrom = mode; carlogs.open(); }
+            show('carlogs');
+            ui.open('VIEW');
+        });
         // Sign in: the Home tab shows how (after a failed try, asks again). Sign out: pressed twice within 5 s
         let signOutArmed = null;
         ui.onClick('BTN_ACCOUNT', () => {
@@ -392,12 +421,13 @@ mgu.run({
         }
         // Read aloud (setting, off by default; the fork's service 0.5.80, cap say): a video tile's first press has the service
         // say its title and asks for a second press, which plays it (within 12 s, on the same tile); another tile says its own.
-        // Off, or a service without it: a press plays at once (that service: a note, once). Nothing is said unasked
+        // Off, or a service without it: a press plays at once (that service: a note, once a connection, and only once it
+        // answered hello: before that, or with no service, nothing is known about it). Nothing is said unasked
         let sayArmed = null, sayOld = false;   // {id, until}: the tile whose title was just said
         function pressVideo(r, playIt) {
             if (!readAloud()) { playIt(); return; }
             if (!model.can('say')) {
-                if (!sayOld) { sayOld = true; flash(translate('Read aloud needs RideTube service 0.5.80')); }
+                if (model.connected && model.hello && !sayOld) { sayOld = true; flash(translate('Read aloud needs RideTube service 0.5.80')); }
                 playIt();
                 return;
             }
@@ -491,6 +521,9 @@ mgu.run({
         function autoNext() {
             const up = model.state === 'ended' && mode === 'player' ? queue[0] || relatedNext() : null;
             if (!up) { nextAt = 0; return null; }
+            // Read aloud is saying a title, or a tile waits for its second press: the 5 s start over after it, so the
+            // countdown never plays a video over the speech or in place of the tile just pressed
+            if (model.speaking || (sayArmed && Date.now() < sayArmed.until)) { nextAt = 0; return up; }
             if (!nextAt) { nextAt = Date.now() + 5000; wake(); }
             if (Date.now() < nextAt) return up;
             skipNext(false, true);
@@ -498,8 +531,8 @@ mgu.run({
         }
         let lastPlay = null, lastList = null, lastAcct = null, lastCaps = null, lastRepeat = null;
         function labels() {
-            const caps = [model.can('hist'), model.can('health'), model.can('remote'), model.can('download'), canRepeat()];
-            if (String(caps) !== lastCaps && ui.visible) { lastCaps = String(caps); ui.visible('BTN_HIST', caps[0]); ui.visible('BTN_HEALTH', caps[1]); ui.visible('BTN_REMOTE', caps[2]); ui.visible('BTN_LIB', caps[3]); ui.visible('BTN_REPEAT', caps[4]); }
+            const caps = [model.can('hist'), model.can('health'), model.can('remote'), model.can('download'), canRepeat(), model.can('carlogs')];
+            if (String(caps) !== lastCaps && ui.visible) { lastCaps = String(caps); ui.visible('BTN_HIST', caps[0]); ui.visible('BTN_HEALTH', caps[1]); ui.visible('BTN_REMOTE', caps[2]); ui.visible('BTN_LIB', caps[3]); ui.visible('BTN_REPEAT', caps[4]); ui.visible('BTN_CARLOGS', caps[5]); }
             const p = model.state === 'playing' ? 'Pause' : 'Play';
             if (p !== lastPlay) { lastPlay = p; ui.text('BTN_PLAY', translate(p)); }
             const rp = repeatOn() ? 'Repeat on' : 'Repeat off';
@@ -770,7 +803,10 @@ mgu.run({
             const lim = Number(settings.get('battery'));
             if (!lim || soc === null) return;
             if (soc >= lim + 5) socWarned = false;
-            if (parked.moving() || model.state !== 'playing') return;          // driving charges it
+            // driving charges it. Speed alone decides here, not the picture rule's P: the car sends a gear only when it
+            // changes, so an engine-off car that never shifted would count as driving and drain (no speed: parked)
+            const ps = parked.state();
+            if ((ps.speed !== null && !ps.stale && ps.speed > 0) || model.state !== 'playing') return;
             if (soc < lim) {
                 model.toggle();
                 model.toast = { text: message('12 V battery at {soc} % - paused. Start the car to keep watching', { soc }), until: Date.now() + 15000, warn: true };
@@ -821,6 +857,7 @@ mgu.run({
             if (mode === 'logs') { if (!model.logs || model.logs.state !== 'sending') { model.dropLogs(); goBack(logsFrom); } return true; }   // (sending: stays for the code)
             if (mode === 'clock') { goBack(clockFrom); return true; }
             if (mode === 'news') { goBack(newsFrom); return true; }
+            if (mode === 'carlogs') { goBack(carlogsFrom); return true; }   // (a collection or a share goes on in the service)
             if (mode === 'signin') { goBack('home'); return true; }
             return false;
         });
@@ -953,7 +990,7 @@ mgu.run({
         const CHIPS = [['home', 'Home'], ['subs', 'Subscriptions'], ['wl', 'Watch later'], ['pl', 'Playlists'], ['hist', 'History', 'hist'], ['library', 'Library', 'download']];
         const railSel = () => (mode === 'results' ? 'search' : mode === 'channel' ? 'subs' : mode === 'list' ? 'pl' : mode === 'signin' ? 'home' : mode);   // the chip lit
         // the question pages draw no bar: their own layout starts at the top
-        const headed = () => browsing() && mode !== 'logs' && mode !== 'clock' && mode !== 'news';
+        const headed = () => browsing() && mode !== 'logs' && mode !== 'clock' && mode !== 'news' && mode !== 'carlogs';
         /*
          * The bar (YouTube's top bar, drawn anew): the mark and YouTube, a search box (Search: the Search page; on it, a
          * press types, in P only), the account (signed out: Sign in; else the HMI menu with Sign out, Settings, logs);
@@ -1097,11 +1134,17 @@ mgu.run({
         let chanQ = '';
         function findChannel() {
             if (noTyping()) { flash(translate('Typing works only in P (Park)')); return; }   // (the same rule as a search)
-            spell(ctx.app, translate('Find a channel')).then((t) => {
+            const typing = openSpell(translate('Find a channel'));
+            if (!typing) return;
+            typing.then((t) => {
                 if (t === null || t === undefined) { ui.open('VIEW'); return; }
                 chanQ = String(t).trim(); vs('subs').sy = 0; vs('subs').off = {}; dirty = true;
                 show('subs'); ui.open('VIEW');
-            }).catch((e) => log.error('speller', e));
+            }).catch((e) => {
+                if (e && e.gate) { flash(translate('Typing works only in P (Park)')); ui.open('VIEW'); return; }
+                log.warn('speller: ' + (e && e.message || e));
+                flash(translate('The keyboard did not open: ') + (e && e.message || e)); ui.open('VIEW');
+            });
         }
         let chanFrom = 'subs';
         function openChannel(c) { if (mode !== 'channel') chanFrom = mode; model.openChannel(c.id, c.title); show('channel'); vs('channel').sy = 0; vs('channel').off = {}; }
@@ -1265,6 +1308,9 @@ mgu.run({
         PAGES.health = require('./health')({ model, say, fit, t: whole, message: whole, count, C, focus: () => focusKey, edge: () => (FILL ? RX === 0 : null), get X0() { return X0; }, get TOP() { return TOP; }, H, W, get OFF() { return OFF; }, get OFF2() { return OFF2; } });
         remote = require('./remote')({ model, send: (o) => ctl.send(o), changed, lang: getLanguage, say, fit, t: whole, message: whole, C, QR, focus: () => focusKey, get X0() { return X0; }, get TOP() { return TOP; }, H, W, get OFF() { return OFF; }, get OFF2() { return OFF2; } });
         PAGES.remote = remote.draw;
+        carlogs = require('./carlogs')({ model, send: (o) => ctl.send(o), changed, say, fit, t: whole, message: whole, C, QR, focus: () => focusKey, get X0() { return X0; }, get TOP() { return TOP; }, H, W, get OFF() { return OFF; }, get OFF2() { return OFF2; } });
+        PAGES.carlogs = carlogs.draw;
+        carlogs.onBack = () => goBack(carlogsFrom);
         // a phone action, as a tap: a search shows its results, a video plays (the picture only as the video gate allows)
         remote.onDo = (a) => { if (a.do === 'search') search(a.q, true); else play(a.id); changed(); };
         // the Search page (search.js): its row of tiles, then the results. A search just run, answered: the results
@@ -1430,7 +1476,7 @@ mgu.run({
         function drawPlayer(cv) {
             cv.fillRect(0, TOP, W, H - TOP, videoShown ? '#000000' : C.bg);
             if (videoShown) cv.fillRect(BOX.x, BOX.y, BOX.w, BOX.h, '#000000');
-            if (videoShown) cv.video(VID, ...vbox(BOX.x, BOX.y, BOX.w, BOX.h), 0);
+            if (videoShown && !noVideo()) cv.video(VID, ...vbox(BOX.x, BOX.y, BOX.w, BOX.h), 0);   // (asked now, as drawFull: videoShown is as old as the last sync)
             const cx = BOX.x + BOX.w / 2, cy = BOX.y + BOX.h / 2 - 10, bot = BOX.y + BOX.h;
             // the title and channel over a scrim at the top
             if (model.title) {
@@ -1483,6 +1529,14 @@ mgu.run({
         };
         // a play failed with no internet while downloads are on the car: where they are
         const offlineHint = () => (model.state === 'error' && model.errorOffline && model.downloaded().length ? translate('Downloaded videos still play - Library') : null);
+        // the short note (flash: Read aloud busy or failed, "Press again to play") as a pill centred on cx, for the views
+        // that have no page foot: podcast mode and the full-screen video (the watch page draws its own)
+        function notePill(cv, cx, y, maxW) {
+            if (!note || Date.now() >= note.until) return;
+            const nw = Math.min(maxW, cv.textWidth(note.text, 22, LIT) + 48);
+            cv.roundRect(cx - nw / 2, y, nw, 48, 24, '#4a3a10f0');
+            cv.text(fit(cv, note.text, 22, nw - 32, LIT), cx, y + 32, 22, '#ffd27a', { literal: true, align: 'center' });
+        }
         // podcast mode (Picture while driving off, not parked): artwork, title, chapter, the bar with chapter ticks and skipped segments, controls
         // a glove can hit (-10 s, play/pause, +10 s (held: previous / next), Close), the next video, a skipped-sponsor notice
         function drawPodcast(cv, SW, SH, LX, tg, run, live) {
@@ -1527,6 +1581,7 @@ mgu.run({
             [fit(cv, l1, 44, tw, LITB), fit(cv, words.slice(i).join(' '), 44, tw, LITB)].filter(Boolean).forEach((l, k) => cv.text(l, tx, ay + 84 + k * 52, 44, '#ffffff', LITB));
             const chap = model.chapter();
             if (chap) cv.text(fit(cv, chap, 28, tw, LIT), tx, ay + ah - 6, 28, '#3ea6ff', LIT);
+            notePill(cv, SW / 2, ay + 14, SW - 2 * x0);   // over the top of the artwork and the title for its 4 s, clear of every control
             // the bar
             const bw = SW - x0 - 60, tot = model.total, ex = model.extras && model.extras.id === model.id ? model.extras : null;
             const at = (ms) => x0 + Math.round(bw * Math.min(1, tot ? ms / tot : 0));
@@ -1834,6 +1889,7 @@ mgu.run({
             if (!pod && !fullView) { drawWatch(cv, pl, s, SW, SH, tg); return; }
             picArea = pod ? null : { SW, s, ctls };        // double taps: the video player only (podcast mode has its big buttons)
             if (videoShown && !pod) cv.video(VID, ...vbox(0, 0, pl.w, pl.h), 0);
+            if (!pod) { cv.xf(s, 0, 0); notePill(cv, SW / 2, 170, SW - 320); }   // under the title's scrim, the controls shown or not
             if (!overlay() && !pod) {
                 cv.xf(); ovKeys().forEach((k) => tg(0, 0, SW, SH, wake, k, 0, k === 'ov:bar' ? turnSeek : undefined));
                 picArea.ctls = [];                         // (hidden: those keys only wake it, no control under a tap)
@@ -1985,28 +2041,31 @@ mgu.run({
         }
         // the controller (in use) on a key this frame lacks - the page changed under it (a tile played, a question page
         // came up, the player went to podcast mode): onto the page's own place. Never onto I agree or Send: a push there acts
-        const SAFE = { logs: 'logs:cancel', clock: 'clock:ok', player: 'ov:play' };
+        const SAFE = { logs: 'logs:cancel', clock: 'clock:ok', player: 'ov:play', carlogs: 'carlogs:back' };
         // A question page just come up takes it onto its safe answer, even from the rail
         let focusMode = null;
         function keepFocus(cv) {
             const fresh = mode !== focusMode;
             focusMode = mode;
             if (!focusKey || !cv.own || !ctx.focus) return;
-            const ks = cv.targets.map((x) => x.key), ask = fresh && /^(logs|clock)$/.test(mode) && ks.indexOf(SAFE[mode]) >= 0;
+            const ks = cv.targets.map((x) => x.key), ask = fresh && /^(logs|clock|carlogs)$/.test(mode) && ks.indexOf(SAFE[mode]) >= 0;
             if (!ks.length || (ks.indexOf(focusKey) >= 0 && !ask)) return;
             const k = [SAFE[mode], backKey[mode]].find((x) => x && ks.indexOf(x) >= 0)
-                || ks.find((x) => !/^rail:|:[<>]$|^logs:send$/.test(x)) || (ks.indexOf('rail:' + railSel()) >= 0 ? 'rail:' + railSel() : ks[0]);
+                || ks.find((x) => !/^rail:|:[<>]$|^logs:send$|^carlogs:(collect|off)$/.test(x)) || (ks.indexOf('rail:' + railSel()) >= 0 ? 'rail:' + railSel() : ks[0]);
             focusKey = k;
             setImmediate(() => ctx.focus(k));
         }
-        let last = null, lastRev = -1, lastT = 0, upNext = null;
+        let last = null, lastRev = -1, lastT = 0, upNext = null, gateWas = null;
         function render() {
             const now = Date.now();
+            // the picture rule changed its mind (a gear, a speed): the gate follows in this frame, not at sync's next 250 ms tick
+            const gate = noVideo();
+            if (gate !== gateWas) { gateWas = gate; sync(); }
             upNext = autoNext();
             // the wrong-clock warning, the first time a page (not the player or the logs) is drawn this app session
-            if (model.clock && !clockSeen && mode !== 'clock' && mode !== 'player' && mode !== 'logs') { clockFrom = mode; show('clock'); }
+            if (model.clock && !clockSeen && mode !== 'clock' && mode !== 'player' && mode !== 'logs' && mode !== 'carlogs') { clockFrom = mode; show('clock'); }
             else if (mode === 'clock' && !model.clock) goBack(clockFrom);   // set right meanwhile
-            else if (newsDue && mode !== 'clock' && mode !== 'player' && mode !== 'logs') { newsFrom = mode; show('news'); }
+            else if (newsDue && mode !== 'clock' && mode !== 'player' && mode !== 'logs' && mode !== 'carlogs') { newsFrom = mode; show('news'); }
             // redraw on a change (and 4 times a second); unchanged, the same frame again keeps the layer alive (>= 1 message/s)
             if (!last || dirty || model.rev !== lastRev || now - lastT > 250) {
                 dirty = false; lastRev = model.rev; lastT = now;

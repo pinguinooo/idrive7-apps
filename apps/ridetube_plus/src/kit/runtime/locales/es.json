@@ -259,5 +259,16 @@
   "Read aloud": "Leer en voz alta",
   "Read aloud needs RideTube service 0.5.80": "Leer en voz alta requiere el servicio RideTube 0.5.80",
   "Read aloud is busy, try again": "Leer en voz alta está ocupado, inténtalo otra vez",
-  "Read aloud failed": "No se pudo leer en voz alta"
+  "Read aloud failed": "No se pudo leer en voz alta",
+  "Picture and Typing while driving are on by default: Settings turns them off": "Imagen y Escribir al conducir vienen activados: se desactivan en Ajustes",
+  "Collect logs for Claude": "Recoger logs para Claude",
+  "Collect the car's logs into one file for your phone?": "¿Recoger los logs del coche en un archivo para tu móvil?",
+  "Read-only: nothing on the car changes. Addresses and ids are removed first.": "Solo lectura: nada cambia en el coche. Antes se eliminan direcciones e ID.",
+  "Collect": "Recoger",
+  "To collect them, press Collect logs for Claude in the menu again": "Para recogerlos, pulsa Recoger logs para Claude en el menú otra vez",
+  "Collecting...": "Recogiendo...",
+  "3. Save the file, then send it to Claude": "3. Guarda el archivo y envíaselo a Claude",
+  "The file is kept for {minutes} min": "El archivo se guarda {minutes} min",
+  "Downloaded. The file is gone from the car.": "Descargado. El archivo ya no está en el coche.",
+  "Could not collect the logs: {error}": "No se pudieron recoger los logs: {error}"
 }

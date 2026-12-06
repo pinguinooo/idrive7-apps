@@ -5,6 +5,11 @@
  * usecasemanagement proxies, which build.py gives every app).
  *
  *   spell(ctx.app, 'Search videos').then((text) => ...)   // text, or null when left without OK
+ *   spell(app, title, stillAllowed)   // stillAllowed(): asked again right before the keyboard opens (the HMI takes
+ *                                     // seconds to get there); false: nothing opens, rejected with an error whose gate is true
+ * The keyboard must be ready to open within OPEN_MS of the call: a step of the HMI's that never answers ends the call
+ * with an error (and nothing opens later) rather than leaving the press unanswered for good. The typing itself, from
+ * start() on, has no limit.
  *
  * Interaction parameters: 4 the title (22 characters show), 102 the text so far (each keystroke),
  * 105 present once the driver pressed OK. Written for this kit (the Store's speller.js is GPL).
@@ -12,6 +17,7 @@
 const USE_CASE = '02076b22-d19b-4aef-9e8c-0d7305d8b88c';
 const P_TITLE = 4, P_INPUT = 102, P_OK = 105;
 const FINAL = ['ABORTED', 'FAILED', 'COMPLETED'];
+const OPEN_MS = 20000;
 
 function timeout(p, ms, what) {
     let t;
@@ -19,15 +25,17 @@ function timeout(p, ms, what) {
         .then((v) => { clearTimeout(t); return v; }, (e) => { clearTimeout(t); throw e; });
 }
 
-function spell(app, title) {
+function spell(app, title, stillAllowed, openMs) {
     return new Promise((resolve, reject) => {
-        let inst = null, sub = null, text = '', done = false;
+        let inst = null, sub = null, text = '', done = false, late = null;
         const finish = (err, v) => {
             if (done) return;
             done = true;
+            clearTimeout(late);
             Promise.resolve().then(() => (inst && sub !== null ? inst.proxy.notify.unsubscribe(sub) : null)).catch(() => {})
                 .then(() => (err ? reject(err) : resolve(v)));
         };
+        late = setTimeout(() => finish(new Error('speller timed out')), openMs || OPEN_MS);
         timeout(Promise.resolve().then(() => app.getUseCaseFactory()), 10000, 'use case factory')
             .then((f) => f.create(USE_CASE))
             .then((i) => { inst = i; return inst.proxy.init(); })
@@ -41,9 +49,12 @@ function spell(app, title) {
             }))
             .then((id) => {
                 sub = id === undefined ? null : id;
-                if (done) return null;
+                if (done) return sub !== null ? inst.proxy.notify.unsubscribe(sub) : null;   // timed out before it subscribed: undo it
                 return Promise.resolve(inst.proxy.interactionState.getValue()).then((st) => {
+                    if (done) return null;                   // (timed out meanwhile: said so already, nothing opens now)
                     if (st !== 'READY') throw new Error('speller is ' + st + ', not READY');
+                    if (stillAllowed && !stillAllowed()) throw Object.assign(new Error('typing is not allowed any more'), { gate: true });
+                    clearTimeout(late);
                     return inst.proxy.start({ token: inst.token, startParameters: new Map([[P_TITLE, String(title).slice(0, 22)]]) });
                 });
             })
@@ -51,4 +62,4 @@ function spell(app, title) {
     });
 }
 
-module.exports = { spell };
+module.exports = { spell, OPEN_MS };

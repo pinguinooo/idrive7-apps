@@ -291,5 +291,16 @@
   "Read aloud": "语音播报",
   "Read aloud needs RideTube service 0.5.80": "语音播报需要 RideTube 服务 0.5.80",
   "Read aloud is busy, try again": "语音播报暂时不能用，请稍后再试",
-  "Read aloud failed": "语音播报失败"
+  "Read aloud failed": "语音播报失败",
+  "Picture and Typing while driving are on by default: Settings turns them off": "驾驶时显示画面和驾驶时打字默认开启：可在设置中关闭",
+  "Collect logs for Claude": "为 Claude 获取日志",
+  "Collect the car's logs into one file for your phone?": "获取车辆的日志，供手机下载？",
+  "Read-only: nothing on the car changes. Addresses and ids are removed first.": "只读：车辆不会有任何变化。地址和 ID 会先删除。",
+  "Collect": "获取",
+  "To collect them, press Collect logs for Claude in the menu again": "如需获取，请在菜单中再次按“为 Claude 获取日志”",
+  "Collecting...": "正在获取...",
+  "3. Save the file, then send it to Claude": "3. 保存下载的日志，然后发送给 Claude",
+  "The file is kept for {minutes} min": "日志保留 {minutes} 分钟",
+  "Downloaded. The file is gone from the car.": "已下载。日志已从车辆中删除。",
+  "Could not collect the logs: {error}": "无法获取日志：{error}"
 }

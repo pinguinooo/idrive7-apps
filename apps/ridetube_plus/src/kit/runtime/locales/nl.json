@@ -259,5 +259,16 @@
   "Read aloud": "Voorlezen",
   "Read aloud needs RideTube service 0.5.80": "Voorlezen vereist RideTube-service 0.5.80",
   "Read aloud is busy, try again": "Voorlezen is bezig, probeer het opnieuw",
-  "Read aloud failed": "Voorlezen mislukt"
+  "Read aloud failed": "Voorlezen mislukt",
+  "Picture and Typing while driving are on by default: Settings turns them off": "Beeld en Typen tijdens het rijden staan standaard aan: uitzetten kan in Instellingen",
+  "Collect logs for Claude": "Logs verzamelen voor Claude",
+  "Collect the car's logs into one file for your phone?": "De logs van de auto in één bestand verzamelen voor je telefoon?",
+  "Read-only: nothing on the car changes. Addresses and ids are removed first.": "Alleen lezen: er verandert niets aan de auto. Adressen en ID's worden eerst verwijderd.",
+  "Collect": "Verzamelen",
+  "To collect them, press Collect logs for Claude in the menu again": "Druk nogmaals op Logs verzamelen voor Claude in het menu om ze te verzamelen",
+  "Collecting...": "Verzamelen...",
+  "3. Save the file, then send it to Claude": "3. Sla het bestand op en stuur het naar Claude",
+  "The file is kept for {minutes} min": "Het bestand blijft {minutes} min bewaard",
+  "Downloaded. The file is gone from the car.": "Gedownload. Het bestand staat niet meer in de auto.",
+  "Could not collect the logs: {error}": "Logs verzamelen mislukt: {error}"
 }

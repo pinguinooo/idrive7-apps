@@ -112,6 +112,7 @@ class Model {
         this.send = send;
         this.hi = hi || {};
         this.caps = [];              // hello's: what the service answers beyond 0.3 (none from an older one)
+        this.hello = false;          // the service answered hello on this connection (until then no caps says nothing about it)
         this.clock = null;           // hello's clock: the head unit's wrong date while the service skips the certificate dates
         this.connected = false;
         this.q = null; this.searching = false;
@@ -168,7 +169,7 @@ class Model {
     setConnected(on) {
         this.connected = on;
         if (on) { this.send(Object.assign({ cmd: 'hello' }, this.hi)); this.send({ cmd: 'status' }); this.send({ cmd: 'auth_status' }); this.send({ cmd: 'positions' }); this.videoOn = null; this._video(); } else {
-            this.caps = []; this.clock = null; this.library = []; this.speaking = false;
+            this.caps = []; this.hello = false; this.clock = null; this.library = []; this.speaking = false;
             this.searching = false; this.state = 'idle'; this.pending.clear();
             this.auth = { state: 'unknown', code: null, url: null, msg: null };
             Object.keys(this.feeds).forEach((w) => { this.feeds[w].loading = false; });
@@ -277,6 +278,7 @@ class Model {
             this.toast = { text: 'Skipped ' + (names[m.category] || 'segment') + ' · ' + clock(m.ms), until: Date.now() + 4000 };
         } else if (m.ev === 'hello') {
             this.caps = Array.isArray(m.caps) ? m.caps.filter((x) => typeof x === 'string') : [];
+            this.hello = true;
             this.ev_clock(m);
             if (this.can('ytdlp')) this.send({ cmd: 'ytdlp', auto: this.ytdlpAuto });   // the setting, once the service says it has it
             if (this.can('proxy')) this.send({ cmd: 'proxy', mode: this.storeProxy ? 'store' : 'off' });
@@ -291,7 +293,7 @@ class Model {
             this.ytdlp = { auto: m.auto !== false, version: m.version || null, bundled: m.bundled || null, checking: !!m.checking };
         } else if (m.ev === 'error') {
             // a service older than 0.4.0: no caps, nothing wrong; a frozen command it has not built: nothing to show
-            if (m.msg === 'unknown cmd hello') { this.caps = []; this._changed(); return; }
+            if (m.msg === 'unknown cmd hello') { this.caps = []; this.hello = true; this._changed(); return; }
             if (m.cmd && /^not implemented /.test(m.msg)) return;
             // a daemon older than yt-dlp updates: its own yt-dlp, nothing wrong
             if (m.msg === 'unknown cmd ytdlp') { this.ytdlp = { unsupported: true }; this._changed(); return; }
@@ -631,12 +633,14 @@ function followStoreProxy(settings, model) {
 // shows, and the HMI's keyboard opens, in every gear and at any speed; off, only parked (main.js: kit parked.js park mode).
 // "Read aloud" (0.6.72), off by default: a video's first press says its title (main.js, cap say).
 // settings.json shape 2 (_settingsV): each is true or false; anything else saved there (a hand edit, a broken write)
-// becomes its default, so the switch shown and what the app does agree.
+// becomes its default, so the switch shown and what the app does agree; but a value that says off in words (a hand
+// edit's "false" or "off") is off, never the default on.
 const PICTURE = 'picture_driving', TYPING = 'typing_driving', READ = 'read_aloud', SETTINGS_V = 2;
 const BOOLS = [[PICTURE, true], [TYPING, true], [READ, false]];
+const saidOff = (v) => typeof v === 'string' && /^(false|off)$/i.test(v.trim());
 /** The writes ([[key, value], ...]) that bring saved settings to shape SETTINGS_V; [] when there is nothing to do. */
 function migrateSettings(get) {
-    const writes = BOOLS.filter((b) => typeof get(b[0]) !== 'boolean');
+    const writes = BOOLS.filter((b) => typeof get(b[0]) !== 'boolean').map((b) => [b[0], b[1] && !saidOff(get(b[0]))]);
     if (get('_settingsV') !== SETTINGS_V) writes.push(['_settingsV', SETTINGS_V]);
     return writes;
 }

@@ -55,8 +55,11 @@ RideTube itself is GPL-3.0-or-later (LICENSE). The parts below come from others.
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
 
-4. native/jap-ridetube-d/vendor/jpeg-js - jpeg-js 0.4.4 decoder (github.com/jpeg-js/jpeg-js), BSD-3-Clause
-   (also in that folder; shipped in the jap-ridetube-d tool kit):
+4. native/jap-ridetube-d/vendor/jpeg-js - jpeg-js 0.4.4 decoder (github.com/jpeg-js/jpeg-js): BSD-3-Clause
+   (jpeg-js) and Apache-2.0 (the decoder, derived from notmasteryet's, Copyright 2011 notmasteryet; the notice is
+   in decoder.js and the licence text ships beside it as vendor/jpeg-js/LICENSE.apache-2.0, in the tree
+   native/jap-ridetube-d/vendor/LICENSE.apache-2.0). Shipped in the jap-ridetube-d tool kit. The BSD-3-Clause
+   text (also in that folder):
 
     Copyright (c) 2014, Eugene Ware
     All rights reserved.
@@ -84,9 +87,11 @@ RideTube itself is GPL-3.0-or-later (LICENSE). The parts below come from others.
     (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
     SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-5. ytdlp.pyz in the jap-ridetube-d tool kit - built at release time from the official yt-dlp zipapp
-   (github.com/yt-dlp/yt-dlp, release pinned with its sha256 in native/jap-ridetube-d/tools/build_pyz.sh);
-   no yt-dlp code is in this repository. yt-dlp is released under the Unlicense:
+5. ytdlp.pyz in the jap-ridetube-d tool kit - the official yt-dlp zipapp (github.com/yt-dlp/yt-dlp, release
+   pinned with its sha256 in native/jap-ridetube-d/tools/build_pyz.sh), its yt_dlp and yt_dlp_ejs files unmodified,
+   repacked and precompiled for the car's Python 3.12 by that script. RideTube's own tree holds no yt-dlp code;
+   the idrive7-apps repository carries the built file, committed as native/jap-ridetube-d/ytdlp.pyz, and the Store
+   ships it. yt-dlp is released under the Unlicense:
 
     This is free and unencumbered software released into the public domain.
     
@@ -122,18 +127,47 @@ RideTube itself is GPL-3.0-or-later (LICENSE). The parts below come from others.
    (kit/localization/fonts/korean.json), Noto Sans CJK KR (SIL Open Font License 1.1,
    kit/runtime/fonts/OFL-NotoSansKR.txt).
 
-8. SponsorBlock - skip segments come from the SponsorBlock API (sponsor.ajay.app) at run time; its data is
+7. SponsorBlock - skip segments come from the SponsorBlock API (sponsor.ajay.app) at run time; its data is
    licensed CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/). The app credits it on its
    menu page.
 
-9. tts/espeak-ng.mjs and tts/espeak-ng.data in the jap-ridetube-d tool kit (this local fork's Read aloud, service
-   0.5.80) - eSpeak NG (github.com/espeak-ng/espeak-ng) compiled to WebAssembly by @echogarden/espeak-ng-emscripten
-   0.3.5 (github.com/echogarden-project/espeak-ng-emscripten), GPL-3.0. Built at release time from its npm registry
-   tarball, checked by sha512 (native/jap-ridetube-d/tools/build_tts.sh): the voice data cut to ten languages and the
-   loader's table of it rewritten to match, nothing else changed. Its licence ships beside it (tts/COPYING.espeak-ng);
-   the corresponding source is that repository at 0.3.5, and eSpeak NG's.
+8. tts/espeak-ng.mjs and tts/espeak-ng.data in the jap-ridetube-d tool kit (this local fork's Read aloud, service
+   0.5.80) - eSpeak NG (github.com/espeak-ng/espeak-ng) compiled to JavaScript with Emscripten, the npm package
+   @echogarden/espeak-ng-emscripten 0.3.5 (github.com/echogarden-project/espeak-ng-emscripten), GPL-3.0. Built at
+   release time from its npm registry tarball, checked by sha512, by native/jap-ridetube-d/tools/build_tts.sh (in
+   the idrive7-apps repository: apps/ridetube_plus/src/native/jap-ridetube-d/tools/build_tts.sh): the voice data
+   cut to ten languages and the loader's table of it rewritten to match, nothing else changed. Its licence ships
+   beside it (tts/COPYING.espeak-ng).
+   Corresponding source: the npm release is that repository at ea36b43595facf07f1c5dc487b9f0de3340c1b5e, which
+   holds the two built files and no C source. Its README ("How to build") gives the build:
+   github.com/echogarden-project/espeak-ng (a fork of github.com/espeak-ng/espeak-ng), branch "fork", built by its
+   build-emscripten.sh with the Emscripten SDK (github.com/emscripten-core/emsdk, "latest"). Neither the README
+   nor the package names the commit of that branch or the SDK version 0.3.5 (published 2025-08-19) was built
+   from, and the branch was rebased on 2026-07-20; see that README.
+   The loader carries Emscripten's JavaScript runtime (github.com/emscripten-core/emscripten), offered under the
+   MIT licence and the University of Illinois/NCSA licence; the MIT one:
 
-10. tts/lame.min.js in the jap-ridetube-d tool kit (the same) - lamejs 1.2.1 (github.com/zhuker/lamejs), a JavaScript
+    Copyright (c) 2010-2014 Emscripten authors, see AUTHORS file.
+    
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+    
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+    
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+    THE SOFTWARE.
+
+9. tts/lame.min.js in the jap-ridetube-d tool kit (the same) - lamejs 1.2.1 (github.com/zhuker/lamejs), a JavaScript
    port of LAME (lame.sourceforge.net), LGPL-3.0: the npm registry file, unchanged and loaded as a file of its own, so
    it can be replaced. Its notice ships as tts/LICENSE.lamejs, the LGPL-3.0 text as tts/COPYING.LESSER.
 

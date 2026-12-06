@@ -350,7 +350,8 @@ test('Romanian ș ț Ș Ț draw as ş ţ Ş Ţ, an accented letter the atlas lac
 // the RideTube strings a catalog must have: wrapped call sites, the tables drawn through translate / whole, app.json's labels
 function rideTubeStrings() {
     const read = (f) => fs.readFileSync(path.join(__dirname, '..', '..', f), 'utf8');
-    const src = read('apps/jap_ridetube/main.js') + '\n' + read('apps/jap_ridetube/health.js') + '\n' + read('apps/jap_ridetube/search.js') + '\n' + read('apps/jap_ridetube/remote.js');
+    const src = read('apps/jap_ridetube/main.js') + '\n' + read('apps/jap_ridetube/health.js') + '\n' + read('apps/jap_ridetube/search.js') + '\n' + read('apps/jap_ridetube/remote.js') +
+        '\n' + read('apps/jap_ridetube/carlogs.js');
     const LIT = String.raw`('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")`;
     const un = (s) => s.slice(1, -1).replace(/\\(.)/g, '$1');
     const out = new Set();
@@ -383,7 +384,7 @@ function rideTubeStrings() {
     ['Settings', 'Done', 'Back', 'Version'].forEach(add);
     return [...out];
 }
-const RT_SOURCES = ['apps/jap_ridetube/main.js', 'apps/jap_ridetube/health.js', 'apps/jap_ridetube/search.js', 'apps/jap_ridetube/remote.js', 'apps/jap_ridetube/yt.js', 'apps/jap_ridetube/news.js', 'apps/jap_ridetube/app.json', 'kit/runtime/sheet.js']
+const RT_SOURCES = ['apps/jap_ridetube/main.js', 'apps/jap_ridetube/health.js', 'apps/jap_ridetube/search.js', 'apps/jap_ridetube/remote.js', 'apps/jap_ridetube/carlogs.js', 'apps/jap_ridetube/yt.js', 'apps/jap_ridetube/news.js', 'apps/jap_ridetube/app.json', 'kit/runtime/sheet.js']
     .map((f) => fs.readFileSync(path.join(__dirname, '..', '..', f), 'utf8')).join('\n').replace(/\\(['"])/g, '$1');
 const RU = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'runtime', 'locales', 'ru.json'), 'utf8'));
 const BRAND = /^(RideTube|YouTube|720p)$/;   // names, no row (YouTube: the fork's title)
@@ -513,7 +514,10 @@ test('ko.json: every character is in the Korean atlas a build ships, which fonts
 
 test('the built package (dist/jap_ridetube): the car\'s ru_RU table has the menu and settings in Russian, en_GB as before', () => {
     const dir = path.join(__dirname, '..', '..', 'dist', 'jap_ridetube', 'rhmiData', 'strings');
-    if (!fs.existsSync(path.join(dir, 'ru_RU.json'))) { console.log('      (skipped: python3 kit/tools/build.py jap_ridetube first)'); return; }
+    if (!fs.existsSync(path.join(dir, 'ru_RU.json'))) {      // (said as skipped, never as ok; REQUIRE_DIST=1: a failure)
+        if (process.env.REQUIRE_DIST) throw new Error('no dist/jap_ridetube (REQUIRE_DIST): python3 kit/tools/build.py jap_ridetube first');
+        return 'skipped: python3 kit/tools/build.py jap_ridetube first';
+    }
     const table = (l) => JSON.parse(fs.readFileSync(path.join(dir, l + '.json'), 'utf8'));
     const en = table('en_GB'), ru = table('ru_RU'), de = table('sv_SE');
     const spec = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'apps', 'jap_ridetube', 'app.json'), 'utf8'));
@@ -578,12 +582,15 @@ test('touch area: the left edge is the app\'s only when every touch-routing rend
 
 (async () => {
     await new Promise((r) => server.listen(process.env.MGU_RENDERD_SOCKET, r));
-    let failed = 0;
+    let failed = 0, skipped = 0;
     for (const [name, fn] of cases) {
-        try { await fn(); console.log('ok    ' + name); } catch (e) { failed++; console.log('FAIL  ' + name + '\n      ' + e.message.split('\n')[0]); }
+        try {
+            const r = await fn();
+            if (typeof r === 'string') { skipped++; console.log('skip  ' + name + '\n      (' + r + ')'); } else console.log('ok    ' + name);
+        } catch (e) { failed++; console.log('FAIL  ' + name + '\n      ' + e.message.split('\n')[0]); }
     }
     server.close();
     fs.rmSync(dir, { recursive: true, force: true });
-    console.log(failed ? failed + ' of ' + cases.length + ' failed' : 'runtime: all ok');
+    console.log(failed ? failed + ' of ' + cases.length + ' failed' : skipped ? 'runtime: ok, ' + skipped + ' skipped' : 'runtime: all ok');
     process.exit(failed ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

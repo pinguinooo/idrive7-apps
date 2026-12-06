@@ -843,6 +843,99 @@ def fake_zipapp(path, version, native=False):
         f.write(b'#!/usr/bin/env python3\n' + buf.getvalue())
 
 
+# A throwaway RSA key made for these tests (openssl genrsa 2048), its modulus and private exponent: the fake releases
+# below are signed with it, and update runs with it in place of yt-dlp's (run_update). It signs nothing else.
+TEST_KEY_N = int(
+    'a59a4fd0efde3b2e7018e5e616bf9c0eb8389a45cc2301d301b65451d4729c19f23982e077e2ea35d8f42e5e67fe6140f3b782ad'
+    '2e345b1a12a7c3de64a86840fbe4a1b4ebe40d940aedb469b2c7fa2d997ca84717783a680d000a69c33cd72d7e96ca93d146031d'
+    '2517eca33f5b51bde84595e17d7771980bbad0aa7ffb4461f6353bbb92723c611286f132f4b2eefcee6f85b20ae51992334ea269'
+    '0c7f5b71059ae5a84c3a75086683c4836f24599c0c59332ac2e676b4e2d3ecd0e6649774483d93a6795ca2b454f649ef5cf2b568'
+    '772eddf61c4b628d18d2a3595a564996bae1b4c9da04e13d135f2b2134289a9446d6074c6415b9b6a2b2a90d08135067', 16)
+TEST_KEY_D = int(
+    '48d272d3a7dab1d20d1fb292c2148d2b9f1711c02c7e1ed5a4d7e8e2c64fecaec90274849a9a018a9f89c12702a0e096a8fc29b4'
+    '57b054ac427b107a0ea319687a29300c8bfba9e35004913169cce03d5387ddc4cbc6e61b6835af91c5dc4e7686476f741de60bb8'
+    '7eddb3382ff7651ab0e94f12b979ace6f60e50a7762cdb6b0330bf463cca0ed0658b9d8455beee50a193064470b2930a2d93fb70'
+    '694d55c536b2661b6a7152ca63025e2ae42594a7df9b0f6c7d0b26a29547037d7b9a22dea81c51bad104bd203297503b13a6629d'
+    '178a627e59169f5187651e5f63fade419edd2c9a31b60d553b281571a6d240f7c38035af3be56123316fbc1205d5c41', 16)
+FIXTURE = os.path.join(HERE, 'ytdlp-2026.10.26')   # the real release's SHA2-256SUMS and SHA2-256SUMS.sig, and yt-dlp's public.key
+
+
+def pgp_sign(data, n=TEST_KEY_N, d=TEST_KEY_D):
+    """A detached OpenPGP signature of data as pgp_verify reads one: version 4, binary document, RSA, SHA-512, no
+    subpackets, in a new-format packet (gpg writes the old format: the real release's covers that one)."""
+    import hashlib
+    head = bytes([4, 0, 1, 10, 0, 0])
+    digest = hashlib.sha512(data + head + b'\x04\xff' + (6).to_bytes(4, 'big')).digest()
+    t = bytes.fromhex(ytfetch.PGP_HASH[10][1]) + digest
+    k = (n.bit_length() + 7) // 8
+    s = pow(int.from_bytes(b'\x00\x01' + b'\xff' * (k - len(t) - 3) + b'\x00' + t, 'big'), d, n)
+    body = head + b'\x00\x00' + digest[:2] + s.bit_length().to_bytes(2, 'big') + s.to_bytes((s.bit_length() + 7) // 8, 'big')
+    return bytes([0xc2, ((len(body) - 192) >> 8) + 192, (len(body) - 192) & 255]) + body
+
+
+class SumsSignature(unittest.TestCase):
+    """pgp_verify and the pinned key, on a real yt-dlp release (2026.10.26, the one ytdlp.pyz is built from)."""
+    def setUp(self):
+        with open(os.path.join(FIXTURE, 'SHA2-256SUMS'), 'rb') as f:
+            self.sums = f.read()
+        with open(os.path.join(FIXTURE, 'SHA2-256SUMS.sig'), 'rb') as f:
+            self.sig = f.read()
+
+    def refused(self, sig, data, key=None):
+        with self.assertRaises(ValueError):
+            ytfetch.pgp_verify(sig, data, key or ytfetch.YTDLP_KEY)
+
+    def test_the_pinned_key_is_the_published_one(self):
+        import base64
+        import hashlib
+        with open(os.path.join(FIXTURE, 'public.key')) as f:
+            lines = f.read().split('\n\n', 1)[1].splitlines()
+        raw = base64.b64decode(''.join(ln for ln in lines if ln and ln[0] not in '-='))
+        self.assertEqual(raw[0], 0x99, 'a public key packet, two length bytes')
+        body = raw[3:3 + int.from_bytes(raw[1:3], 'big')]
+        self.assertEqual((body[0], body[5]), (4, 1), 'version 4, RSA')
+        nb = (int.from_bytes(body[6:8], 'big') + 7) // 8
+        n = int.from_bytes(body[8:8 + nb], 'big')
+        e = int.from_bytes(body[10 + nb:], 'big')
+        self.assertEqual((n, e), ytfetch.YTDLP_KEY)
+        self.assertEqual(hashlib.sha1(b'\x99' + len(body).to_bytes(2, 'big') + body).hexdigest().upper(),
+                         'AC0CBBE6848D6A873464AF4E57CF65933B5A7581', 'the fingerprint yt-dlp publishes')
+
+    def test_the_real_release_verifies(self):
+        self.assertIn(b'e51e69e89489f199530f13d32a4342da3ddb2cf34842f364603a066db05afbf3  yt-dlp\n', self.sums,
+                      'the zipapp tools/build_pyz.sh pins')
+        ytfetch.pgp_verify(self.sig, self.sums, ytfetch.YTDLP_KEY)
+
+    def test_changed_sums_are_refused(self):
+        self.refused(self.sig, self.sums.replace(b'e51e69e8', b'e51e69e9'))      # another zipapp
+        self.refused(self.sig, self.sums + b'0' * 64 + b'  yt-dlp\n')            # a line added
+        self.refused(self.sig, self.sums[:-1])
+        self.refused(self.sig, b'')
+
+    def test_a_damaged_or_foreign_signature_is_refused_never_a_crash(self):
+        taken = []
+        for i in range(len(self.sig)):                                           # every byte changed in turn
+            try:
+                ytfetch.pgp_verify(self.sig[:i] + bytes([self.sig[i] ^ 1]) + self.sig[i + 1:], self.sums, ytfetch.YTDLP_KEY)
+                taken.append(i)
+            except ValueError:
+                pass
+        # all refused but the unhashed subpacket (the signer's key id, 10 bytes after its length): no signature covers
+        # that part, gpg's neither. 3 header bytes, 6 + the hashed subpackets, 2 for the unhashed length
+        un = 3 + 6 + int.from_bytes(self.sig[7:9], 'big') + 2
+        self.assertEqual(taken, list(range(un, un + 10)))
+        for i in range(len(self.sig)):                                           # cut anywhere
+            self.refused(self.sig[:i], self.sums)
+        self.refused(self.sig + b'\x00', self.sums)
+        self.refused(b'-----BEGIN PGP SIGNATURE-----\n', self.sums)
+        self.refused(pgp_sign(self.sums), self.sums)                             # a good signature, by another key
+        self.refused(self.sig, self.sums, (TEST_KEY_N, 65537))
+
+    def test_the_tests_own_signatures(self):
+        ytfetch.pgp_verify(pgp_sign(b'x' * 300), b'x' * 300, (TEST_KEY_N, 65537))
+        self.refused(pgp_sign(b'x' * 300), b'x' * 301, (TEST_KEY_N, 65537))
+
+
 class _Release(http.server.BaseHTTPRequestHandler):
     """github.com/yt-dlp/yt-dlp/releases as update sees it: /latest redirects to /tag/<v>; /download/<v>/<file>."""
     def do_HEAD(self):  # noqa: N802
@@ -891,12 +984,16 @@ class Update(unittest.TestCase):
             data = f.read()
         sums = f'{sha or hashlib.sha256(data).hexdigest()}  yt-dlp\n{"0" * 64}  yt-dlp.exe\n'.encode()
         self.srv.latest = version
-        self.srv.files = {f'/releases/download/{version}/yt-dlp': data, f'/releases/download/{version}/SHA2-256SUMS': sums}
+        self.srv.files = {f'/releases/download/{version}/yt-dlp': data, f'/releases/download/{version}/SHA2-256SUMS': sums,
+                          f'/releases/download/{version}/SHA2-256SUMS.sig': pgp_sign(sums)}
 
-    def run_update(self):
-        r = subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'ytfetch.py'), 'update', '--cache-dir', self.cache,
-                            '--pyz', self.bundled, '--releases', self.base, '--lease', os.path.join(self.tmp, 'no-lease')],
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+    def run_update(self, real_key=False):
+        """update against the fake releases, which the tests' key signs: run with that key in yt-dlp's place
+        (real_key: as the car runs it, with yt-dlp's)."""
+        args = ['update', '--cache-dir', self.cache, '--pyz', self.bundled, '--releases', self.base, '--lease', os.path.join(self.tmp, 'no-lease')]
+        swap = 'import sys; sys.path.insert(0, sys.argv[1]); import ytfetch; ytfetch.YTDLP_KEY = (int(sys.argv[2]), 65537); sys.exit(ytfetch.main(sys.argv[3:]))'
+        cmd = [os.path.join(ROOT, 'ytfetch.py')] if real_key else ['-c', swap, ROOT, str(TEST_KEY_N)]
+        r = subprocess.run([sys.executable, '-I'] + cmd + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
         return r.returncode, [json.loads(ln) for ln in r.stdout.decode().splitlines()]
 
     def current(self):
@@ -939,6 +1036,27 @@ class Update(unittest.TestCase):
         self.assertEqual(evs[-1]['ev'], 'error')
         self.assertIn('sha256 mismatch', evs[-1]['msg'])
         self.assertEqual(os.listdir(os.path.join(self.cache, 'pyz')), [], 'nothing kept, nothing named')
+
+    def refused_unsigned(self, real_key=False):
+        code, evs = self.run_update(real_key)
+        self.assertEqual((code, evs[-1]['ev']), (1, 'error'), evs)
+        self.assertEqual(os.listdir(os.path.join(self.cache, 'pyz')), [], 'nothing kept, nothing named: ytdlp.pyz stays')
+        self.assertNotIn(('GET', '/releases/download/2026.11.12/yt-dlp'), self.srv.seen, 'the zipapp is not even fetched')
+        return evs[-1]['msg']
+
+    def test_sums_without_a_signature_are_refused(self):
+        self.release('2026.11.12')
+        del self.srv.files['/releases/download/2026.11.12/SHA2-256SUMS.sig']
+        self.assertIn('404', self.refused_unsigned())
+
+    def test_sums_signed_by_another_key_are_refused(self):
+        self.release('2026.11.12')                         # signed, but not by yt-dlp's key: whoever serves the files
+        self.assertIn('not a signature of these sums by the yt-dlp release key', self.refused_unsigned(real_key=True))
+
+    def test_sums_changed_after_signing_are_refused(self):
+        self.release('2026.11.12')
+        self.srv.files['/releases/download/2026.11.12/SHA2-256SUMS'] += b'\n'
+        self.assertIn('not a signature', self.refused_unsigned())
 
     def test_native_code_is_refused(self):
         self.release('2026.11.12', native=True)

@@ -259,5 +259,16 @@
   "Read aloud": "Vorlesen",
   "Read aloud needs RideTube service 0.5.80": "Vorlesen braucht den RideTube-Dienst 0.5.80",
   "Read aloud is busy, try again": "Vorlesen ist gerade belegt, bitte erneut versuchen",
-  "Read aloud failed": "Vorlesen fehlgeschlagen"
+  "Read aloud failed": "Vorlesen fehlgeschlagen",
+  "Picture and Typing while driving are on by default: Settings turns them off": "Bild und Tippen während der Fahrt sind standardmäßig an: in den Einstellungen abschaltbar",
+  "Collect logs for Claude": "Logs für Claude sammeln",
+  "Collect the car's logs into one file for your phone?": "Die Logs des Autos in einer Datei fürs Handy sammeln?",
+  "Read-only: nothing on the car changes. Addresses and ids are removed first.": "Nur lesen: Am Auto ändert sich nichts. Adressen und IDs werden vorher entfernt.",
+  "Collect": "Sammeln",
+  "To collect them, press Collect logs for Claude in the menu again": "Zum Sammeln erneut Logs für Claude sammeln im Menü drücken",
+  "Collecting...": "Wird gesammelt...",
+  "3. Save the file, then send it to Claude": "3. Die Datei speichern, dann an Claude senden",
+  "The file is kept for {minutes} min": "Die Datei bleibt {minutes} Min. erhalten",
+  "Downloaded. The file is gone from the car.": "Heruntergeladen. Die Datei ist vom Auto gelöscht.",
+  "Could not collect the logs: {error}": "Logs konnten nicht gesammelt werden: {error}"
 }

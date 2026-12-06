@@ -260,5 +260,16 @@
   "Read aloud": "소리 내어 읽기",
   "Read aloud needs RideTube service 0.5.80": "소리 내어 읽기에는 RideTube 서비스 0.5.80이 필요합니다",
   "Read aloud is busy, try again": "소리 내어 읽기를 지금 쓸 수 없습니다. 다시 시도하세요",
-  "Read aloud failed": "소리 내어 읽기에 실패했습니다"
+  "Read aloud failed": "소리 내어 읽기에 실패했습니다",
+  "Picture and Typing while driving are on by default: Settings turns them off": "주행 중 화면과 주행 중 입력은 기본으로 켜져 있습니다: 설정에서 끌 수 있습니다",
+  "Collect logs for Claude": "Claude용 로그 모으기",
+  "Collect the car's logs into one file for your phone?": "차의 로그를 휴대폰용 파일 하나로 모을까요?",
+  "Read-only: nothing on the car changes. Addresses and ids are removed first.": "읽기만 합니다: 차에서 바뀌는 것은 없습니다. 주소와 ID는 먼저 지웁니다.",
+  "Collect": "모으기",
+  "To collect them, press Collect logs for Claude in the menu again": "모으려면 메뉴에서 Claude용 로그 모으기를 한 번 더 누르세요",
+  "Collecting...": "모으는 중...",
+  "3. Save the file, then send it to Claude": "3. 파일을 저장한 뒤 Claude에게 보내세요",
+  "The file is kept for {minutes} min": "파일은 {minutes}분 동안 보관됩니다",
+  "Downloaded. The file is gone from the car.": "다운로드했습니다. 차에서 파일을 지웠습니다.",
+  "Could not collect the logs: {error}": "로그를 모으지 못했습니다: {error}"
 }

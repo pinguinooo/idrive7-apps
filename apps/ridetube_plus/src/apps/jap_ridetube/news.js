@@ -15,6 +15,7 @@ const NOTES = {
         'With Video while driving agreed to, you can type a search while driving',
     ],
     '0.6': [
+        'Picture and Typing while driving are on by default: Settings turns them off',
         'Download a video to watch it with no internet: Download in the player',
         'Library on the rail: your downloads and Continue watching',
         'Signed out, Home shows Continue watching and your downloads',
@@ -23,18 +24,22 @@ const NOTES = {
         'Pausing in the first minute now stops the sound too',
     ],
 };
+// A series whose notes got a line everyone must see once more (0.6, the fork: its two switches are on after an update
+// from RideTube 0.6.7, 0.6.70 or 0.6.71, which all remembered '0.6'): its mark, remembered in place of the bare series,
+// so that page shows once again within the series
+const AGAIN = { '0.6': '0.6+1' };
 const TITLE = 'What\'s new in RideTube {version}';
 
 const series = (v) => String(v).split('.').slice(0, 2).join('.');
 /**
- * What to show at this start: { show: series with notes, or null; seen: the series to remember }. seen: the series
+ * What to show at this start: { show: series with notes, or null; seen: the series (or its mark, AGAIN) to remember }. seen: what was
  * remembered last time (undefined: none yet); existed: the app had saved settings before this start (an update).
  */
 function due(seen, existed, version) {
-    const now = series(version);
-    if (seen === now || (seen === undefined && !existed)) return { show: null, seen: now };
+    const now = series(version), mark = AGAIN[now] || now;
+    if (seen === mark || (seen === undefined && !existed)) return { show: null, seen: mark };
     // shortcut: an update from before 0.5 with no saved setting at all counts as a first install; fine, it is rare
-    return { show: NOTES[now] ? now : null, seen: now };
+    return { show: NOTES[now] ? now : null, seen: mark };
 }
 
 module.exports = { NOTES, TITLE, series, due };

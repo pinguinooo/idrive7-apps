@@ -131,8 +131,9 @@ module.exports = [
         ok(read(sync.KIT + '/component.json').toString('utf8') === p.manifest,
             sync.KIT + '/component.json is not the tree\'s with local files (node tools/ridetube-plus-sync.js --write)');
         p.copies.forEach((c) => ok(read(c[0]).equals(read(c[1])), c[1] + ' differs from ' + c[0] + ' (node tools/ridetube-plus-sync.js --write)'));
-        // GPL-3.0 (RideTube, eSpeak NG), BSD-3-Clause (jpeg-js), LGPL-3.0 (lamejs: its notice and the licence text)
-        ['LICENSE', 'THIRD_PARTY_LICENSES', 'vendor/jpeg-js/LICENSE', 'tts/COPYING.espeak-ng', 'tts/LICENSE.lamejs', 'tts/COPYING.LESSER']
+        // GPL-3.0 (RideTube, eSpeak NG), BSD-3-Clause (jpeg-js) and Apache-2.0 (its decoder), LGPL-3.0 (lamejs: its
+        // notice and the licence text)
+        ['LICENSE', 'THIRD_PARTY_LICENSES', 'vendor/jpeg-js/LICENSE', 'vendor/jpeg-js/LICENSE.apache-2.0', 'tts/COPYING.espeak-ng', 'tts/LICENSE.lamejs', 'tts/COPYING.LESSER']
             .forEach((f) => ok(manifest('jap-ridetube-d').files.some((x) => x.path === f), 'the service kit must ship ' + f));
     }],
     ['the service\'s programs are builds of the sources in the tree', () => {
@@ -192,5 +193,14 @@ module.exports = [
         const packed = zlib.gzipSync(Buffer.concat(bufs)).length;
         ok(packed <= WHOLE_MAX, 'the repo packs to ' + (packed / 1048576).toFixed(1) + ' MiB; the Store downloads a repo whole only up to ' +
             '64 MiB (an install falls back to that), so keep it under 60');
+        // What the Store downloads is the commit's tarball, every tracked file (a tracked build/ or dist/ too, which the
+        // walk above leaves out): measured as `git archive` packs HEAD. Without git here (a copy of the tree) only the
+        // walk above counts, and this says so.
+        const r = cp.spawnSync('sh', ['-c', 'test "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(pwd -P)" && git archive --format=tar.gz HEAD | wc -c'], { cwd: ROOT, encoding: 'utf8' });
+        const tar = r.status === 0 && !/fatal|not a git/i.test(r.stderr) ? parseInt(r.stdout, 10) : 0;
+        if (!tar) { console.log('skipped: no git repository here, the repo\'s size was measured from the files only (' + (packed / 1048576).toFixed(1) + ' MiB)'); return; }
+        if (process.env.REPO_SIZE_SAY) console.log('files ' + packed + ' bytes, git archive ' + tar + ' bytes');
+        ok(tar <= WHOLE_MAX, 'the commit packs (git archive) to ' + (tar / 1048576).toFixed(1) + ' MiB; the Store downloads a repo whole only up to ' +
+            '64 MiB, so keep it under 60');
     }]
 ];

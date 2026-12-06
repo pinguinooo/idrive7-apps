@@ -1,5 +1,6 @@
 #!/bin/sh
-# Vendors jpeg-js's decoder (BSD-3-Clause) into vendor/jpeg-js/ from the npm registry tarball,
+# Vendors jpeg-js's decoder (jpeg-js is BSD-3-Clause; the decoder, derived from notmasteryet's, is Apache-2.0:
+# vendor/LICENSE.apache-2.0 ships beside it) into vendor/jpeg-js/ from the npm registry tarball,
 # checked against the pinned sha512 (the registry's dist.integrity for this version).
 set -eu
 VERSION=0.4.4

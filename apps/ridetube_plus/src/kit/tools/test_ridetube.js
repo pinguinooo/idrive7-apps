@@ -5,8 +5,11 @@
 // temporary Unix socket; then, when dist/jap_ridetube is built, one results and one player frame through the stubbed
 // head unit into a renderer stream (pictures as message 10, the video as 13 + op 19), the feed tabs, the sign-in
 // page and signing out; where the kit runs the screen: the rail and the bar, Home's shelves (arrows, the controller
-// bringing any tile into view, thumbs asked for the drawn tiles only, the picture pool). No SDK or car needed:
+// bringing any tile into view, thumbs asked for the drawn tiles only, the picture pool). No car needed:
 //   node kit/tools/test_ridetube.js
+// Without dist/jap_ridetube (python3 kit/tools/build.py jap_ridetube, which wants an oap-sdk folder: README.md, Build
+// and test) the app tests - the picture and typing rules in the real app among them - do not run: each says "skipped",
+// the last line says how many, and REQUIRE_DIST=1 makes that a failure.
 
 const assert = require('assert');
 const fs = require('fs');
@@ -17,6 +20,17 @@ const { Ctl, Model, clock, followStoreProxy } = require('../../apps/jap_ridetube
 
 const quiet = { info() {}, warn() {}, error(m, e) { throw e || new Error(m); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// an app test that cannot run without the built app: said, counted, and a failure when REQUIRE_DIST=1
+let skipped = 0;
+// a wait that never ends (a promise nobody settles) lets node run out of work and exit 0 with the later tests not run:
+// that is a failure too
+let ended = false;
+process.on('exit', (code) => { if (!ended && !code) { console.error('FAIL AssertionError: the tests stopped before the last one (a promise never settled)'); process.exitCode = 1; } });
+function noDist(what) {
+    assert.ok(process.env.REQUIRE_DIST !== '1', what + ' did not run: dist/jap_ridetube is not built (python3 kit/tools/build.py jap_ridetube) and REQUIRE_DIST=1');
+    skipped++;
+    console.log('skipped ' + what + ' (python3 kit/tools/build.py jap_ridetube first)');
+}
 async function until(fn, ms, what) {
     const end = Date.now() + (ms || 3000);
     while (!fn()) { if (Date.now() > end) throw new Error('timed out: ' + what); await sleep(10); }
@@ -351,16 +365,21 @@ function scan(s) {
 // the app itself, drawn into a renderer stream (preview path of kit/tools/hu-stub.js)
 async function appFrames() {
     const stage = path.join(__dirname, '..', '..', 'dist', 'jap_ridetube');
-    if (!fs.existsSync(path.join(stage, 'source', 'javascript', 'app.js'))) { console.log('skip app frames (python3 kit/tools/build.py jap_ridetube first)'); return; }
+    if (!fs.existsSync(path.join(stage, 'source', 'javascript', 'app.js'))) { noDist('app frames'); return; }
     // What's new (news.js): after an update to a new series, never at a first install, once; every note in every catalog
     { const news = require('../../apps/jap_ridetube/news');
       assert.deepStrictEqual(news.due(undefined, false, '0.5.0'), { show: null, seen: '0.5' }, 'first install: nothing new');
       assert.deepStrictEqual(news.due(undefined, true, '0.5.0'), { show: '0.5', seen: '0.5' }, 'an update from before (saved settings): the notes');
       assert.deepStrictEqual(news.due('0.4', true, '0.5.2'), { show: '0.5', seen: '0.5' }, '0.4 -> 0.5: the notes');
       assert.deepStrictEqual(news.due('0.5', true, '0.5.3'), { show: null, seen: '0.5' }, 'within 0.5: once only');
-      assert.deepStrictEqual(news.due('0.5', true, '0.6.0'), { show: '0.6', seen: '0.6' }, '0.5 -> 0.6: the notes');
-      assert.deepStrictEqual(news.due(undefined, false, '0.6.0'), { show: null, seen: '0.6' }, 'first install of 0.6: nothing new');
-      assert.deepStrictEqual(news.due('0.6', true, '0.6.1'), { show: null, seen: '0.6' }, 'within 0.6: once only');
+      assert.deepStrictEqual(news.due('0.5', true, '0.6.0'), { show: '0.6', seen: '0.6+1' }, '0.5 -> 0.6: the notes');
+      assert.deepStrictEqual(news.due(undefined, false, '0.6.0'), { show: null, seen: '0.6+1' }, 'first install of 0.6: nothing new');
+      // RideTube 0.6.7 and the fork's 0.6.70 / 0.6.71 remembered '0.6': the fork's switches are on after the update, so
+      // the page shows them once more (its first line says so), then never again
+      assert.deepStrictEqual(news.due('0.6', true, '0.6.72'), { show: '0.6', seen: '0.6+1' }, 'from 0.6.7 / 0.6.70 / 0.6.71: the notes once more');
+      assert.strictEqual(news.NOTES['0.6'][0], 'Picture and Typing while driving are on by default: Settings turns them off', 'the switches\' line first');
+      assert.ok(news.NOTES['0.6'].length <= 7, 'the page has room for 7 lines');
+      assert.deepStrictEqual(news.due('0.6+1', true, '0.6.73'), { show: null, seen: '0.6+1' }, 'within 0.6 after that: once only');
       assert.deepStrictEqual(news.due('0.6', true, '0.7.0'), { show: null, seen: '0.7' }, 'a series without notes: nothing');
       const appV = require('../../apps/jap_ridetube/app.json').version;
       assert.ok(news.NOTES[news.series(appV)], 'this release (' + appV + ') has notes');
@@ -460,6 +479,19 @@ async function appFrames() {
     assert.ok(f.op19, 'player frame draws video 1 (op 19)');
     const plays = d.cmds('video');
     assert.deepStrictEqual(plays.slice(-1)[0], { cmd: 'video', on: true }, 'player shown and parked: video on');
+    // Picture while driving off, on this path (the HMI runs the screen): the car rolls, and the very next frame has no
+    // video op - not the one after the gate's next 250 ms check
+    hu.ctx.settings.set('picture_driving', false);
+    await sleep(300); await hu.loopFn();
+    assert.ok(frame().vrect, 'off, in P at 0 km/h: the picture');
+    speedH({ speedVehicleCentreOfGravity: 50 * 64 });
+    await hu.loopFn();
+    assert.ok(!frame().vrect, 'off, the car moves: no video in the next frame drawn');
+    setSpeed(0);
+    await hu.loopFn();
+    assert.ok(frame().vrect, 'P at 0 km/h again: the picture in the next frame');
+    hu.ctx.settings.set('picture_driving', true);
+    await sleep(300); await hu.loopFn();
     // where the kit runs the screen (a renderer that routes touch, full-screen layout): no bar; the player covers the
     // whole screen with its overlay (targets ov:*), a tap beside them hides it, any tap or the controller shows it
     disp.gpu.touch = true; disp._place();
@@ -584,7 +616,26 @@ async function appFrames() {
         await until(() => d.cmds('pause').length > nPause, 2500, 'low 12 V battery pauses');
         batH({ conditionBatteryChargingCondition: 90 });
         await hu.loopFn();
-        console.log('ok   SponsorBlock Skip button (ask), 12 V battery guard');
+        // standing with no P known to the app (the car sends a gear only on a change: engine off, never shifted; here the
+        // P forgotten after a roll): the guard goes by speed alone, so it still pauses, and says why
+        speedH({ speedVehicleCentreOfGravity: 64 }); speedH({ speedVehicleCentreOfGravity: 0 });
+        const nP2 = d.cmds('pause').length;
+        batH({ conditionBatteryChargingCondition: 62 });
+        assert.ok(await until(() => d.cmds('pause').length > nP2, 2500, 'no gear').then(() => true, () => false), 'low 12 V battery, 0 km/h, no gear reading: paused');
+        strs.length = 0; await hu.loopFn();
+        assert.ok(strs.some((t) => /^12 V battery at 62 % - paused/.test(t)), 'and the toast says why: ' + strs.join('|'));
+        // driving charges it: no pause
+        batH({ conditionBatteryChargingCondition: 90 });
+        speedH({ speedVehicleCentreOfGravity: 50 * 64 });
+        await sleep(1100);
+        const nP3 = d.cmds('pause').length;
+        batH({ conditionBatteryChargingCondition: 62 });
+        await sleep(1500);
+        assert.strictEqual(d.cmds('pause').length, nP3, 'low 12 V battery while driving: not paused');
+        batH({ conditionBatteryChargingCondition: 90 });
+        setSpeed(0);
+        await sleep(1100); await hu.loopFn();
+        console.log('ok   SponsorBlock Skip button (ask), 12 V battery guard (by speed alone: no gear reading needed)');
         disp.onTap(800, 300);
         await hu.loopFn();
         const hid = disp.pageTargets;
@@ -915,16 +966,18 @@ async function appFrames() {
         // a channel search is typing too (the fork): Typing while driving off and driving, no keyboard and the note says
         // why; on, the keyboard (the HMI's speller, faked as speller.js drives it, left without a word)
         {
-            let spells = 0;
-            const fakeApp = { getUseCaseFactory: () => ({ create: () => {
+            let spells = 0, slow = 0, starts = 0;       // slow: the HMI takes this long to get to the keyboard
+            let fail = false;
+            const fakeApp = { getUseCaseFactory: () => sleep(slow).then(() => ({ create: () => {
+                if (fail) return Promise.reject(new Error('no speller'));
                 spells++;
                 let cb = null;
                 return Promise.resolve({ token: 1, proxy: {
                     init: async () => {}, waitUntilAvailable: async () => {}, interactionState: { getValue: async () => 'READY' },
                     notify: { subscribe: async (fn) => { cb = fn; return 1; }, unsubscribe: async () => {} },
-                    start: async () => { setTimeout(() => cb({ interactionState: 'ABORTED' }), 10); },
+                    start: async () => { starts++; setTimeout(() => cb({ interactionState: 'ABORTED' }), 10); },
                 } });
-            } }) };
+            } })) };
             const was = Object.getOwnPropertyDescriptor(hu.ctx, 'app');
             Object.defineProperty(hu.ctx, 'app', { configurable: true, get: () => fakeApp });
             hu.ctx.settings.set('typing_driving', false);
@@ -937,6 +990,32 @@ async function appFrames() {
             disp.pageTargets.find((x) => x.key === 's:0:::find').run();
             await sleep(100);
             assert.strictEqual(spells, 1, 'on, driving: the keyboard');
+            // off, pressed in P, and the car drives off while the HMI gets to the keyboard: asked again, nothing opens
+            hu.ctx.settings.set('typing_driving', false);
+            setSpeed(0); await sleep(50);
+            slow = 200;
+            const st0 = starts;
+            disp.pageTargets.find((x) => x.key === 's:0:::find').run();
+            setSpeed(50 * 64);
+            await sleep(400); await drawn();
+            assert.strictEqual(starts, st0, 'off, P at the press, driving when the keyboard is ready: Search channels opens none');
+            assert.ok(texts.indexOf('Typing works only in P (Park)') >= 0, 'and the note says why: ' + texts.join('|'));
+            // a second press while the first call is still getting to the keyboard is ignored (no stacked calls)
+            setSpeed(0); await sleep(50);
+            const sp0 = spells;
+            disp.pageTargets.find((x) => x.key === 's:0:::find').run();
+            disp.pageTargets.find((x) => x.key === 's:0:::find').run();
+            await sleep(400);
+            assert.deepStrictEqual([spells - sp0, starts - st0], [1, 1], 'two quick presses on a slow HMI: one keyboard call');
+            slow = 0;
+            // the keyboard failing to open is said on the page (it was only logged)
+            await sleep(100);
+            fail = true;
+            disp.pageTargets.find((x) => x.key === 's:0:::find').run();
+            await sleep(100); await drawn();
+            assert.ok(texts.indexOf('The keyboard did not open: no speller') >= 0, 'Search channels: the keyboard did not open, said: ' + texts.join('|'));
+            fail = false;
+            hu.ctx.settings.set('typing_driving', true);
             setSpeed(0);
             await sleep(100); await hu.loopFn();
             Object.defineProperty(hu.ctx, 'app', was);
@@ -1231,6 +1310,8 @@ async function appFrames() {
     else console.log('skip WP5 frames (the stub does not run the screen)');
     if (own) await wp9Frames({ hu, d, disp, drawn, texts, rects, speed: setSpeed });
     if (own) { disp.gpu.touch = false; disp._place(); await hu.loopFn(); await wp9Hmi({ d, hu, disp }); disp.gpu.touch = true; disp._place(); await hu.loopFn(); }
+    if (own) await carlogsFrames({ hu, d, disp, drawn, texts, rects });
+    if (own) { disp.gpu.touch = false; disp._place(); await hu.loopFn(); await carlogsHmi({ d, hu, disp }); disp.gpu.touch = true; disp._place(); await hu.loopFn(); }
     if (own) await wp7Frames({ hu, d, disp, drawn, texts, file, hmiLang, speed: setSpeed });
     if (own) await wp10Frames({ hu, d, disp, drawn, texts, wp5, speed: setSpeed, gear: setGear });
     if (own) await wp12Frames({ hu, d, disp, car, speed: setSpeed });
@@ -1319,8 +1400,10 @@ async function helloCaps() {
     assert.deepStrictEqual(d.cmds('hello')[0], { cmd: 'hello', app: '0.4.0', lang: 'zh', region: 'CN' });
     // an old service: unknown cmd hello = no caps, not an error, a search in flight goes on
     assert.ok(m.search('old service'));
+    assert.strictEqual(m.hello, false, 'connected, hello not answered yet');
     d.send({ ev: 'error', msg: 'unknown cmd hello' });
     await sleep(50);
+    assert.strictEqual(m.hello, true, 'an old service\'s "unknown cmd hello" is its answer');
     assert.deepStrictEqual([m.caps, m.error, m.searching, m.can('related')], [[], null, true, false], 'old service: no caps, nothing shown');
     // a 0.4.0 service: the caps it lists (strings only); a frozen command it has not built is not an error on screen
     d.send({ ev: 'hello', service: '0.4.0', caps: ['related', 'hist', 7, null] });
@@ -1352,6 +1435,7 @@ async function helloCaps() {
     d.conn.destroy();
     await until(() => !m.connected, 2000, 'down');
     assert.deepStrictEqual(m.caps, [], 'the service gone: no caps until it says again');
+    assert.strictEqual(m.hello, false, 'and hello not answered');
     assert.strictEqual(m.clock, null, 'nor a clock');
     ctl.close();
     d.server.close();
@@ -1710,6 +1794,100 @@ async function wp9Hmi({ d, hu, disp }) {
     console.log('ok   WP9 phone remote where the HMI runs the screen: the menu entry asks the state, then on, then off');
 }
 
+// ======== Collect logs for Claude (this fork, cap carlogs): the menu entry, the question, Collecting..., the QR code
+// with the minutes left (or the hotspot it waits for), Downloaded or why not; Close leaves the share on, Turn off ends it
+async function carlogsFrames(x) {
+    const { hu, d, disp, drawn, texts, rects } = x;
+    const tgt = (k) => disp.pageTargets.find((t) => t.key === k);
+    const vis = [], v = hu.ui.visible;
+    hu.ui.visible = function (n, on) { if (n === 'BTN_CARLOGS') vis.push(on); return v.apply(hu.ui, arguments); };
+    // a service without the cap: the entry hidden, its handler sends nothing
+    d.send({ ev: 'hello', service: '0.5.80', caps: ['health', 'related', 'hist', 'remote'] });
+    await sleep(100); await drawn();
+    hu.handlers.BTN_CARLOGS();
+    await sleep(100);
+    assert.deepStrictEqual([d.cmds('collect_logs').length, vis.filter(Boolean).length], [0, 0], 'no cap: hidden, nothing asked');
+    // with the cap: shown, the state asked on hello (a share may be on); the page asks first
+    d.send({ ev: 'hello', service: '0.5.80', caps: ['health', 'related', 'hist', 'remote', 'carlogs'] });
+    await sleep(100); await drawn();
+    assert.strictEqual(vis.slice(-1)[0], true, 'the entry shown');
+    assert.deepStrictEqual(d.cmds('collect_logs').slice(-1)[0], { cmd: 'collect_logs' }, 'hello: the state asked');
+    d.send({ ev: 'carlogs', state: 'off' });
+    hu.handlers.BTN_CARLOGS();
+    await sleep(100); await drawn();
+    assert.ok(texts.indexOf('Collect logs for Claude') >= 0 && texts.indexOf('Collect the car\'s logs into one file for your phone?') >= 0 &&
+        texts.indexOf('Read-only: nothing on the car changes. Addresses and ids are removed first.') >= 0 && tgt('carlogs:collect') && tgt('carlogs:back'), 'the question: ' + texts.join('|'));
+    // Cancel: back, nothing sent
+    const n0 = d.cmds('collect_logs').length;
+    tgt('carlogs:back').run(); await sleep(50); await drawn();
+    assert.ok(!tgt('carlogs:collect') && d.cmds('collect_logs').length === n0, 'Cancel sends nothing');
+    // Collect: asked once, Collecting... (no second press)
+    hu.handlers.BTN_CARLOGS(); await sleep(50); await drawn();
+    tgt('carlogs:collect').run();
+    await lastIs(d, { cmd: 'collect_logs', on: true }, 'Collect');
+    await drawn();
+    assert.ok(texts.indexOf('Collecting...') >= 0 && !tgt('carlogs:collect') && tgt('carlogs:back'), 'collecting: ' + texts.join('|'));
+    d.send({ ev: 'carlogs', state: 'collecting' });
+    // ready, the hotspot without an address: waiting, the file kept 10 min
+    d.send({ ev: 'carlogs', state: 'ready', url: null, expires: 600, size: 123456, files: 21 });
+    await sleep(100); await drawn();
+    assert.ok(texts.indexOf('Waiting for the car\'s Wi-Fi hotspot') >= 0 && texts.indexOf('The file is kept for 10 min') >= 0 && tgt('carlogs:off'), 'no hotspot: ' + texts.join('|'));
+    // ready with the URL: its QR code, the steps and the minutes left; the token never written out
+    const url = 'http://172.16.222.97:8472/#' + HEX, n = require('../runtime/qr').encode(url).length;
+    d.send({ ev: 'carlogs', state: 'ready', url, expires: 540, size: 123456, files: 21 });
+    await sleep(100); await drawn();
+    assert.ok(rects.find((r) => r.c === '#ffffff' && r.w === r.h && r.w % (n + 8) === 0 && r.w / (n + 8) >= 4), 'the QR code');
+    assert.ok(texts.indexOf('1. Connect the phone to the car\'s Wi-Fi hotspot') >= 0 && texts.indexOf('3. Save the file, then send it to Claude') >= 0 &&
+        texts.indexOf('Address 172.16.222.97:8472 · turns off by itself in 9 min') >= 0, texts.join('|'));
+    assert.ok(!texts.some((t) => t.indexOf(HEX) >= 0), 'the token is never written out');
+    // Close: the page left, the share left on (nothing sent); opened again: the code still there
+    const n1 = d.cmds('collect_logs').length;
+    tgt('carlogs:back').run(); await sleep(50); await drawn();
+    assert.ok(d.cmds('collect_logs').length === n1 && !tgt('carlogs:off'), 'Close sends nothing');
+    hu.handlers.BTN_CARLOGS(); await sleep(50); await drawn();
+    assert.ok(tgt('carlogs:off') && texts.indexOf('3. Save the file, then send it to Claude') >= 0, 'opened again: the code still shows');
+    // downloaded
+    d.send({ ev: 'carlogs', state: 'done' });
+    await sleep(100); await drawn();
+    assert.ok(texts.indexOf('Downloaded. The file is gone from the car.') >= 0 && tgt('carlogs:back') && !tgt('carlogs:off'), 'done: ' + texts.join('|'));
+    // Turn off a share; then the service's reason why not, and Try again
+    d.send({ ev: 'carlogs', state: 'ready', url, expires: 300 });
+    await sleep(50); await drawn();
+    tgt('carlogs:off').run();
+    await lastIs(d, { cmd: 'collect_logs', on: false }, 'Turn off');
+    d.send({ ev: 'carlogs', state: 'error', error: 'the control socket is open to every app' });
+    await sleep(100); await drawn();
+    assert.ok(texts.indexOf('Could not collect the logs: the control socket is open to every app') >= 0 && texts.indexOf('Try again') >= 0 && tgt('carlogs:collect'), 'why not: ' + texts.join('|'));
+    tgt('carlogs:back').run(); await sleep(50);
+    d.send({ ev: 'carlogs', state: 'off' });
+    hu.ui.visible = v;
+    console.log('ok   Collect logs for Claude: hidden without the cap; the question, Cancel, Collecting..., waiting for the hotspot, the QR code with the minutes left, Close keeps it, Downloaded, Turn off, why not');
+}
+// where the HMI runs the screen: the menu entry is the only button (the page shown, pressed again: collect)
+async function carlogsHmi({ d, hu, disp }) {
+    assert.ok(!disp.own(), 'the HMI runs the screen');
+    hu.handlers.BTN_LIST();   // another page first: the first press only opens the page
+    await sleep(50);
+    d.send({ ev: 'hello', service: '0.5.80', caps: ['health', 'related', 'hist', 'remote', 'carlogs'] });
+    d.send({ ev: 'carlogs', state: 'off' });
+    await sleep(100);
+    const n0 = d.cmds('collect_logs').length;
+    hu.handlers.BTN_CARLOGS();
+    await sleep(100);
+    assert.strictEqual(d.cmds('collect_logs').length, n0, 'the first press only opens the question');
+    hu.handlers.BTN_CARLOGS();
+    await lastIs(d, { cmd: 'collect_logs', on: true }, 'pressed again: collected');
+    d.send({ ev: 'carlogs', state: 'ready', url: 'http://172.16.222.97:8472/#' + HEX, expires: 600 });
+    await sleep(100);
+    const n1 = d.cmds('collect_logs').length;
+    hu.handlers.BTN_CARLOGS();
+    await sleep(100);
+    assert.strictEqual(d.cmds('collect_logs').length, n1, 'a share on: the entry only shows it');
+    d.send({ ev: 'carlogs', state: 'off' });
+    await sleep(50);
+    console.log('ok   Collect logs where the HMI runs the screen: the first press asks, the second collects, a share on is only shown');
+}
+
 async function wp7Frames(x) {
     const { hu, d, disp, drawn, texts, file, hmiLang, speed } = x;
     const tgt = (k) => disp.pageTargets.find((t) => t.key === k);
@@ -1843,9 +2021,14 @@ async function pictureSetting() {
     assert.deepStrictEqual(run({ picture_driving: true, typing_driving: true, _settingsV: SETTINGS_V }), [], 'nothing to do once migrated');
     assert.deepStrictEqual(run({ picture_driving: false, _settingsV: 1 }), [['_settingsV', SETTINGS_V]], '0.6.71\'s shape, picture off: kept off, typing on (its default)');
     assert.deepStrictEqual(run({ picture_driving: false, typing_driving: false, _settingsV: SETTINGS_V }), [], 'both off, migrated: kept off');
-    [PICTURE, TYPING].forEach((key) => ['false', 'no', 0, 1, null, {}, []].forEach((v) => {
+    [PICTURE, TYPING].forEach((key) => ['no', 'true', 'on', 0, 1, null, {}, []].forEach((v) => {
         assert.deepStrictEqual(run({ [key]: v, _settingsV: SETTINGS_V }), [[key, true]], key + ' saved ' + JSON.stringify(v) + ': the default, on');
     }));
+    // off in words (a hand edit): off, never the default on
+    [PICTURE, TYPING].forEach((key) => ['false', 'off', 'False', ' OFF '].forEach((v) => {
+        assert.deepStrictEqual(run({ [key]: v, _settingsV: SETTINGS_V }), [[key, false]], key + ' saved ' + JSON.stringify(v) + ': off');
+    }));
+    ['false', 'off'].forEach((v) => assert.deepStrictEqual(run({ read_aloud: v, _settingsV: SETTINGS_V }), [[READ, false]], 'read_aloud saved ' + JSON.stringify(v) + ': off'));
     ['true', 'yes', 0, 1, null, {}, []].forEach((v) => {
         assert.deepStrictEqual(run({ read_aloud: v, _settingsV: SETTINGS_V }), [[READ, false]], 'read_aloud saved ' + JSON.stringify(v) + ': the default, off');
     });
@@ -1855,6 +2038,9 @@ async function pictureSetting() {
     // the gate (main.js noVideo, noTyping) with the real parked rule: the gear provider lost while the setting is on still
     // counts once it is switched off (kit parked.js notices a lost provider only when asked, so the gate asks in both modes)
     const SEL = 'de.bmw.infrastructure.VehicleInformation', h = {}, sub = { available: true };
+    // the gear interface is optional (build.py: meta.json "optional"), so a unit without it still installs the app; there
+    // the rule, when switched off, never sees a P: sound only (test_parked.js: the selector subscription failed)
+    assert.ok(typeof spec.signals[SEL]._optional === 'string' && spec.signals[SEL]._optional && spec.signals[SEL].statusGearboxDrive === 's' && spec.signals[SEL].DataPowerTrain2 === 's', 'the gear interface: both fields, optional');
     let on = true;
     const ctx = { signals: { watch: (iface, inst, hs) => { Object.assign(h, hs); return Promise.resolve(iface === SEL ? sub : {}); } } };
     const noVideo = drivingGate(require('../runtime/parked').watch(ctx, null, { park: true, now: () => 1000 }), () => on);
@@ -1877,7 +2063,7 @@ async function pictureSetting() {
 // it, a value that is not true or false comes out on, a saved off stays off
 async function savedSettings() {
     const stage = path.join(__dirname, '..', '..', 'dist', 'jap_ridetube');
-    if (!fs.existsSync(path.join(stage, 'source', 'javascript', 'app.js'))) { console.log('skip saved settings (python3 kit/tools/build.py jap_ridetube first)'); return; }
+    if (!fs.existsSync(path.join(stage, 'source', 'javascript', 'app.js'))) { noDist('saved settings'); return; }
     const { spawnSync } = require('child_process');
     const child = `
         const fs = require('fs'), path = require('path'), [stage, dir] = process.argv.slice(1);
@@ -1910,7 +2096,9 @@ async function savedSettings() {
     };
     on(undefined, 'a first install');
     on(JSON.stringify({ video_driving: false, seen_series: '0.6', fill: false, _reset_fill: 2, language: 'auto' }), 'upstream 0.6.7\'s settings.json');
-    on(JSON.stringify({ seen_series: '0.6', fill: false, _reset_fill: 2 }), 'fork 0.6.70\'s settings.json (no such setting yet)');
+    const told = on(JSON.stringify({ seen_series: '0.6', fill: false, _reset_fill: 2 }), 'fork 0.6.70\'s settings.json (no such setting yet)');
+    assert.strictEqual(told.file.seen_series, '0.6+1', 'and What\'s new is due once more (the switches are on now): ' + JSON.stringify(told.file));
+    assert.strictEqual(start(JSON.stringify(told.file)).file.seen_series, '0.6+1', 'the mark stays');
     on(JSON.stringify({ picture_driving: true, _settingsV: 1, seen_series: '0.6' }), 'fork 0.6.71\'s settings.json (no Typing while driving yet)');
     const fixed = on(JSON.stringify({ picture_driving: 'no', typing_driving: 'yes', _settingsV: 2 }), 'strings saved');
     assert.ok(fixed.logs.some((l) => /settings migrated: \[\["picture_driving",true\],\["typing_driving",true\]\]/.test(l)), 'the fix is logged: ' + fixed.logs.join(' | '));
@@ -1921,6 +2109,9 @@ async function savedSettings() {
     const off = start(JSON.stringify({ picture_driving: false, typing_driving: false, _settingsV: 2 }));
     assert.ok(off.value === false && off.file.picture_driving === false && off.typing === false && off.file.typing_driving === false, 'saved offs stay off: ' + JSON.stringify(off));
     assert.ok(off.logs.indexOf('picture while driving: off (the picture only in P)') >= 0 && off.logs.indexOf('typing while driving: off (typing only in P)') >= 0, 'and say so in the log: ' + off.logs.join(' | '));
+    const worded = start('{"picture_driving": "false", "typing_driving": "off"}');
+    assert.ok(worded.value === false && worded.file.picture_driving === false && worded.typing === false && worded.file.typing_driving === false, 'saved "false" and "off" (a hand edit): off, not the default on: ' + JSON.stringify(worded));
+    assert.ok(worded.logs.indexOf('picture while driving: off (the picture only in P)') >= 0 && worded.logs.indexOf('typing while driving: off (typing only in P)') >= 0, 'and say so in the log: ' + worded.logs.join(' | '));
     const typingOff = start(JSON.stringify({ picture_driving: true, typing_driving: false, _settingsV: 1 }));
     assert.ok(typingOff.value === true && typingOff.typing === false && typingOff.file._settingsV === 2, 'typing off alone, from shape 1: kept off: ' + JSON.stringify(typingOff));
     const readBroken = start(JSON.stringify({ read_aloud: 'yes', _settingsV: 2 }));
@@ -1930,7 +2121,56 @@ async function savedSettings() {
     console.log('ok   saved settings: first install, upstream\'s, 0.6.70\'s and 0.6.71\'s files, strings, null, objects, a broken file: on (Read aloud off); saved offs stay off, a saved Read aloud on stays on');
 }
 
-Promise.resolve().then(zhGlyphs).then(pictureSetting).then(clientAndModel).then(helloCaps).then(wp5Model).then(wp10Unit).then(appFrames).then(savedSettings).then(logsModel).then(channelSearch).then(extrasModel).then(() => process.exit(0), (e) => { console.error('FAIL', e); process.exit(1); });
+// speller.js on its own (no built app needed): the HMI's keyboard as the app opens it
+async function spellerUnit() {
+    const { spell } = require('../../apps/jap_ridetube/speller');
+    const fake = (o) => { const f = { starts: 0, cb: null }; f.app = { getUseCaseFactory: () => ({ create: () => Promise.resolve({ token: 1, proxy: Object.assign({
+        init: async () => {}, waitUntilAvailable: async () => {}, interactionState: { getValue: async () => 'READY' },
+        notify: { subscribe: async (fn) => { f.cb = fn; return 1; }, unsubscribe: async () => {} },
+        start: async () => { f.starts++; setTimeout(() => f.cb({ interactionParameters: new Map([[102, 'cats'], [105, true]]) }), 5); },
+    }, o) }) }) }; return f; };
+    let f = fake();
+    assert.strictEqual(await spell(f.app, 'Search'), 'cats', 'typed and OK: the text');
+    // asked again right before the keyboard opens: no longer allowed (the car left P meanwhile) = nothing opens
+    f = fake(); let asked = 0;
+    const e = await spell(f.app, 'Search', () => { asked++; return false; }).then(() => null, (x) => x);
+    assert.ok(e && e.gate === true && f.starts === 0 && asked === 1, 'not allowed any more: rejected as the gate\'s, no keyboard: ' + (e && e.message) + ' ' + f.starts + ' ' + asked);
+    f = fake();
+    assert.deepStrictEqual([await spell(f.app, 'Search', () => true), f.starts], ['cats', 1], 'still allowed: the keyboard');
+    // a step of the HMI's that never answers: the call ends with an error inside its limit (20 s on the car), and a
+    // step that answers after that opens nothing any more
+    assert.strictEqual(require('../../apps/jap_ridetube/speller').OPEN_MS, 20000, 'the limit on the car');
+    f = fake({ waitUntilAvailable: () => new Promise(() => {}) });
+    let t0 = Date.now();
+    let err = await spell(f.app, 'Search', null, 150).then(() => null, (x) => x);
+    assert.ok(err && /timed out/.test(err.message) && f.starts === 0 && Date.now() - t0 < 2000, 'a hung step: an error in time, no keyboard: ' + (err && err.message));
+    f = fake({ init: () => sleep(300) });
+    err = await spell(f.app, 'Search', null, 100).then(() => null, (x) => x);
+    await sleep(400);
+    assert.ok(err && /timed out/.test(err.message) && f.starts === 0, 'a step that answers too late: the error stands, no keyboard after it: ' + f.starts);
+    // IDR-038: the subscribe that completes after the limit is undone (one leak per timed-out press otherwise)
+    let unsubs = 0;
+    f = fake({ init: () => sleep(300), notify: { subscribe: async (fn) => { f.cb = fn; return 7; }, unsubscribe: async (id) => { if (id === 7) unsubs++; } } });
+    err = await spell(f.app, 'Search', null, 100).then(() => null, (x) => x);
+    await sleep(400);
+    assert.ok(err && /timed out/.test(err.message) && f.starts === 0 && unsubs === 1, 'subscribed after the limit: unsubscribed once, no keyboard: ' + unsubs + ' ' + f.starts);
+    f = fake({ interactionState: { getValue: () => sleep(300).then(() => 'READY') } });
+    err = await spell(f.app, 'Search', null, 100).then(() => null, (x) => x);
+    await sleep(400);
+    assert.ok(err && /timed out/.test(err.message) && f.starts === 0, 'the last step before the keyboard answers too late: no keyboard either: ' + f.starts);
+    f = fake({ init: () => sleep(50) });
+    assert.deepStrictEqual([await spell(f.app, 'Search', null, 150), f.starts], ['cats', 1], 'inside the limit: the keyboard');
+    await sleep(200);                                    // (and its limit is over once the keyboard is up: typing takes as long as it takes)
+    f = fake({ start: async () => { f.starts++; setTimeout(() => f.cb({ interactionParameters: new Map([[102, 'slow typist'], [105, true]]) }), 300); } });
+    assert.strictEqual(await spell(f.app, 'Search', null, 100), 'slow typist', 'typing longer than the limit: fine');
+    console.log('ok   speller: the text typed; the rule asked again right before the keyboard opens; a hung HMI step ends in an error, in time');
+}
+
+Promise.resolve().then(zhGlyphs).then(pictureSetting).then(clientAndModel).then(helloCaps).then(wp5Model).then(wp10Unit).then(spellerUnit).then(appFrames).then(savedSettings).then(logsModel).then(channelSearch).then(extrasModel).then(() => {
+    ended = true;
+    if (skipped) console.log('SKIPPED ' + skipped + ' app test groups: the app\'s own picture, typing and settings tests did NOT run (no dist/jap_ridetube)');
+    process.exit(0);
+}, (e) => { console.error('FAIL', e); process.exit(1); });
 
 // ======== WP10 Search page (apps/jap_ridetube/search.js): the rail's Search, Type a search (parked only), the
 // recent searches (10, newest first, in the settings), Clear, Menu, then the results
@@ -1986,15 +2226,15 @@ async function wp10Frames(x) {
     const tgt = (k) => disp.pageTargets.find((t) => t.key === k);
     const keys = () => disp.pageTargets.map((t) => t.key);
     // the HMI's speller, faked (as speller.js drives it): it answers with `typed` once started
-    let typed = null;
-    const fakeApp = { getUseCaseFactory: () => ({ create: () => {
+    let typed = null, slow = 0, starts = 0;       // slow: the HMI takes this long to get to the keyboard; starts: keyboards opened
+    const fakeApp = { getUseCaseFactory: () => sleep(slow).then(() => ({ create: () => {
         let cb = null;
         return Promise.resolve({ token: 1, proxy: {
             init: async () => {}, waitUntilAvailable: async () => {}, interactionState: { getValue: async () => 'READY' },
             notify: { subscribe: async (fn) => { cb = fn; return 1; }, unsubscribe: async () => {} },
-            start: async () => { setTimeout(() => cb(typed === null ? { interactionState: 'ABORTED' } : { interactionParameters: new Map([[102, typed], [105, true]]) }), 10); },
+            start: async () => { starts++; setTimeout(() => cb(typed === null ? { interactionState: 'ABORTED' } : { interactionParameters: new Map([[102, typed], [105, true]]) }), 10); },
         } });
-    } }) };
+    } })) };
     Object.defineProperty(hu.ctx, 'app', { configurable: true, get() { wp5.spells++; return fakeApp; } });
     const opened = [], oo = hu.ui.open, hmi = {}, ot = hu.ui.text;
     hu.ui.open = function (n) { opened.push(n); return oo.apply(this, arguments); };
@@ -2096,6 +2336,27 @@ async function wp10Frames(x) {
     gear(1); await sleep(50);
     hu.handlers.BTN_SEARCH(); await sleep(50);
     assert.strictEqual(wp5.spells, sp + 1, 'off, P at 0 km/h: the menu\'s Search opens the keyboard');
+    // off, pressed in P, but the HMI takes a moment and the car is in D and rolling by then: the rule is asked again
+    // right before the keyboard opens, so none does, and the menu's info line / the page's note say why
+    slow = 200;
+    let st = starts;
+    hmi.MAIN_INFO = null;
+    hu.handlers.BTN_SEARCH();
+    gear(4); speed(50 * 64);
+    await sleep(400);
+    assert.deepStrictEqual([starts, hmi.MAIN_INFO], [st, 'Typing works only in P (Park)'], 'off, P at the press, driving when the keyboard is ready (menu): none opens, why in the info line');
+    speed(0); gear(1); await sleep(50); await drawn();
+    tgt('r:0:::type').run();
+    gear(4);
+    await sleep(400); await drawn();
+    assert.strictEqual(starts, st, 'the same from the page, shifted to D at 0 km/h meanwhile: no keyboard');
+    assert.strictEqual(texts.filter((t) => t === 'Typing works only in P (Park)').length, 2, 'the tile and the note: ' + texts.join('|'));
+    // still in P when the keyboard is ready: it opens
+    gear(1); await sleep(50);
+    hu.handlers.BTN_SEARCH(); await sleep(400);
+    assert.strictEqual(starts, st + 1, 'off, in P all the while: the slow keyboard opens');
+    slow = 0;
+    sp = wp5.spells - 1;                                 // (the lines below go on from the one keyboard opened in P)
     // off, the speed signal gone quiet for over 5 s in P: no keyboard (a lost signal counts as moving)
     await sleep(5300);
     hu.handlers.BTN_SEARCH(); await sleep(50);
@@ -2251,6 +2512,21 @@ async function readAloudFrames(x) {
     };
     speed(0);
     hu.ctx.settings.set('picture_driving', true);
+    // a fresh connection whose hello is not answered yet: Read aloud on, a press plays at once and does NOT say the
+    // service is too old (nothing is known about it yet)
+    const nConn = d.conns;
+    d.conn.destroy();
+    await until(() => d.conns > nConn && d.cmds('hello').length, 5000, 'the app connects again');
+    await sleep(100);
+    d.send({ ev: 'auth', state: 'signed_in' });
+    hu.ctx.settings.set('read_aloud', true);
+    await later();
+    let q0 = nPlay();
+    tgt('w:0:SAYVIDEO001').run();
+    await sees(() => nPlay() > q0, 'hello not answered yet: the press plays');
+    await sleep(100); await drawn();
+    assert.ok(texts.indexOf('Read aloud needs RideTube service 0.5.80') < 0, 'and no "needs 0.5.80" note before the service said what it is: ' + texts.join('|'));
+    hu.ctx.settings.set('read_aloud', false);
     d.send({ ev: 'auth', state: 'signed_in' });
     d.send({ ev: 'hello', service: '0.5.80', caps: CAPS.concat('say') });
     await sleep(100);
@@ -2303,6 +2579,24 @@ async function readAloudFrames(x) {
     assert.ok(texts.indexOf('Press again to play') >= 0, 'the watch page shows the note too: ' + texts.join('|'));
     tgt('up:SAYVIDEO002').run();
     await sees(() => nPlay() > p0, 'Up next pressed again: plays');
+    // a video ended ("Up next in 5 s") and an Up next tile pressed once: its title is being said and it waits for the
+    // second press, so the countdown must not start a video meanwhile
+    await later();
+    tgt('w:0:SAYVIDEO001').run(); await sleep(50); tgt('w:0:SAYVIDEO001').run();
+    await sees(() => (d.cmds('play').slice(-1)[0] || {}).id === 'SAYVIDEO001', 'the first one played again');
+    d.send({ ev: 'state', state: 'playing', id: 'SAYVIDEO001', title: 'The first title' });
+    d.send({ ev: 'state', state: 'ended', id: 'SAYVIDEO001' });
+    await sleep(100); await drawn();
+    assert.ok(tgt('up:SAYVIDEO002') && texts.some((t) => /^Up next in \d s: /.test(t)), 'ended: the countdown and Up next: ' + keys() + ' ' + texts.join('|'));
+    s0 = nSay(); p0 = nPlay();
+    tgt('up:SAYVIDEO002').run();
+    await sees(() => nSay() > s0, 'the Up next tile\'s first press says its title');
+    d.send({ ev: 'say', state: 'speaking' });
+    for (let k = 0; k < 28; k++) { await sleep(200); await hu.loopFn(); }     // 5.6 s: past the countdown
+    assert.strictEqual(nPlay(), p0, 'no video started by the countdown while a title is said and the tile waits for its second press');
+    d.send({ ev: 'say', state: 'done' });
+    tgt('up:SAYVIDEO002').run();
+    await sees(() => nPlay() > p0 && d.cmds('play').slice(-1)[0].id === 'SAYVIDEO002', 'its second press plays it');
     // the service busy, or failing: said on the page
     d.send({ ev: 'state', state: 'playing', id: 'SAYVIDEO002', title: 'The second one' });
     d.send({ ev: 'say', state: 'busy' }); await sleep(100); await drawn();
@@ -2318,8 +2612,24 @@ async function readAloudFrames(x) {
     tgt('ov:say').run();
     await sees(() => nSay() > s0, 'podcast mode: Read aloud pressed');
     assert.strictEqual(lastSay().text, 'The second one');
+    // busy or failed is said there too (podcast mode has no page foot and no video box)
+    await sleep(4100); await drawn();                    // (the watch page's notes gone)
+    assert.ok(texts.indexOf('Read aloud is busy, try again') < 0 && texts.indexOf('Read aloud failed') < 0, 'no note left: ' + texts.join('|'));
+    d.send({ ev: 'say', state: 'busy' }); await sleep(100); await drawn();
+    assert.ok(texts.indexOf('Audio only · not in Park') >= 0 && texts.indexOf('Read aloud is busy, try again') >= 0, 'podcast mode: busy: ' + texts.join('|'));
+    d.send({ ev: 'say', state: 'error', msg: 'speech helper exit 1' }); await sleep(100); await drawn();
+    assert.ok(texts.indexOf('Read aloud failed') >= 0, 'podcast mode: failed: ' + texts.join('|'));
     speed(0);
     hu.ctx.settings.set('picture_driving', true);
+    // and over the full-screen video (Full screen pressed on the watch page)
+    d.send({ ev: 'time', elapsed: 5000, total: 200000 });
+    await sleep(300); await drawn();
+    assert.ok(tgt('ov:full'), 'the watch page\'s Full screen: ' + keys());
+    for (let k = 0; k < 3 && !tgt('ov:zoom'); k++) { tgt('ov:full').run(); await sleep(50); await drawn(); }   // (a press on hidden controls only shows them)
+    assert.ok(tgt('ov:zoom') && !tgt('ov:say'), 'the video full screen (its Zoom; no Read aloud button there): ' + keys());
+    d.send({ ev: 'say', state: 'busy' }); await sleep(100); await drawn();
+    assert.ok(texts.indexOf('Read aloud is busy, try again') >= 0, 'full screen: busy: ' + texts.join('|'));
+    tgt('ov:back').run(); await sleep(50); await drawn();
     // never said unasked: resting on a tile looks it up ahead, says nothing; nor does a hello
     await later();
     s0 = nSay();
@@ -2340,6 +2650,18 @@ async function readAloudFrames(x) {
     d.send({ ev: 'state', state: 'playing', id: 'SAYVIDEO002', title: 'The second one' });
     await sleep(100); await drawn();
     assert.ok(texts.indexOf('Read aloud needs RideTube service 0.5.80') >= 0 && !tgt('ov:say'), 'the note, no Read aloud: ' + texts.join('|') + ' ' + keys());
+    // once a connection: not again on the next press, but again after the service came back (it may be another one)
+    await sleep(4100); await later();
+    tgt('w:0:SAYVIDEO001').run(); await sleep(150); await drawn();
+    assert.ok(texts.indexOf('Read aloud needs RideTube service 0.5.80') < 0, 'said once only: ' + texts.join('|'));
+    q0 = d.conns;
+    d.conn.destroy();
+    await until(() => d.conns > q0, 5000, 'connected again');
+    await sleep(100);
+    d.send({ ev: 'auth', state: 'signed_in' }); d.send({ ev: 'hello', service: '0.5.8', caps: CAPS });
+    await sleep(100); await later();
+    tgt('w:0:SAYVIDEO002').run(); await sleep(150); await drawn();
+    assert.ok(texts.indexOf('Read aloud needs RideTube service 0.5.80') >= 0, 'a new connection to an older service: the note again: ' + texts.join('|'));
     // switched off again: the service's Read aloud gone from the watch page too
     d.send({ ev: 'hello', service: '0.5.80', caps: CAPS.concat('say') });
     hu.ctx.settings.set('read_aloud', false);

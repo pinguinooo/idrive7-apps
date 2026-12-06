@@ -1,6 +1,7 @@
 'use strict';
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Modified 2026-11-27 in a local fork of RideTube (Read aloud: say / hush, tts.js; version 0.5.80): README.md, This fork.
+// Modified 2026-11-27 and 2026-12 in a local fork of RideTube (Read aloud: say / hush, tts.js; Collect logs for Claude:
+// collect_logs, carlogs.js; version 0.5.81): README.md, This fork.
 // jap-ridetube-d daemon (RideTube): plays a video on the MGU. Audio goes through BMW's
 // MediaPlayer over SOME/IP, video through
 // ytdec, paced by the MediaPlayer clock. The app talks to it on /run/jap-ridetube-d/ctl.sock (JSON
@@ -9,6 +10,7 @@
 // The car fetches (ytfetch.py), searches (InnerTube) and makes thumbs (thumb.js) itself, all as the fetch uid; playback starts while the video is still being fetched.
 // 0.5.0: downloads (library / download / remove, cache/saved/<id>): kept until removed, played with no network.
 // 0.5.80 (local fork): say{text, lang} / hush (cap say): Read aloud, the text spoken through the car's player (tts.js).
+// 0.5.81 (local fork): collect_logs (cap carlogs): Collect logs for Claude, the car's logs read-only to a phone once (carlogs.js).
 // It never exits on its own: a stray exception is logged, audio is released, it goes idle.
 const fs = require('fs');
 const path = require('path');
@@ -28,13 +30,14 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 const VIDEO_DIR_MODE = 0o711;
 // thumb.rgba length -> [w, h]: 160x90 in caches from older proxies, 320x180 since 0.1.6
 const THUMB_SIZES = { 57600: [160, 90], 230400: [320, 180] };
-const VERSION = '0.5.80';   // component.json's (test_ytd.js checks): sent with a log report
+const VERSION = '0.5.81';   // component.json's (test_ytd.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
-const BUILT = '2026-11-27';
+const BUILT = '2026-12-06';
 // what `hello` says this build answers for real. The frozen names: health, related, hist (feed hist|liked), ytdlp,
 // remote, proxy, stream, download (library, download, remove, auto_download). A package adds its name here (through the integrator) once its command works
-const CAPS = ['related', 'hist', 'health', 'remote', 'ytdlp', 'download', 'proxy', 'loop'];
+// carlogs (this local fork, 2026-12): collect_logs, the car's logs gathered read-only and served once to a phone (carlogs.js)
+const CAPS = ['related', 'hist', 'health', 'remote', 'ytdlp', 'download', 'proxy', 'loop', 'carlogs'];
 const LANG_RE = /^[a-z]{2}$/, REGION_RE = /^[A-Z]{2}$/;   // hello's lang ("ru") and region ("RU")
 // the log relay (send_logs posts <REPORT_URL>/v1/report): the only place reports go. MGU_YT_REPORT_URL or opts.reportUrl override it
 const REPORT_URL = 'https://ridetube-logs.ridetube-relay.workers.dev';
@@ -473,6 +476,7 @@ function ytRequest(method, url, headers, body, timeoutMs, lookup, via) {
     });
 }
 
+const arr = (x) => (Array.isArray(x) ? x : []);   // a field YouTube sends as another type one day: read as empty
 const runsText = (x) => (!x ? '' : typeof x.simpleText === 'string' ? x.simpleText
     : Array.isArray(x.runs) ? x.runs.map((r) => (r && r.text) || '').join('') : '');
 function hms(s) { return /^\d+(:\d{1,2}){1,2}$/.test(s) ? s.split(':').reduce((a, p) => a * 60 + Number(p), 0) : null; }
@@ -486,9 +490,9 @@ function tileItem(t) {
     const id = t.contentId || (ep && ep.videoId);
     if ((t.contentType !== 'TILE_CONTENT_TYPE_VIDEO' && !short) || !ID_RE.test(String(id))) return null;
     const m = (t.metadata && t.metadata.tileMetadataRenderer) || {};
-    const lines = (Array.isArray(m.lines) ? m.lines : []).map((l) => ((l && l.lineRenderer && l.lineRenderer.items) || [])
+    const lines = (Array.isArray(m.lines) ? m.lines : []).map((l) => arr(l && l.lineRenderer && l.lineRenderer.items)
         .map((i) => runsText(i && i.lineItemRenderer && i.lineItemRenderer.text)));
-    const ovs = (t.header && t.header.tileHeaderRenderer && t.header.tileHeaderRenderer.thumbnailOverlays) || [];
+    const ovs = arr(t.header && t.header.tileHeaderRenderer && t.header.tileHeaderRenderer.thumbnailOverlays);
     const ov = ovs.map((x) => x && x.thumbnailOverlayTimeStatusRenderer).filter(Boolean)[0];
     const rp = ovs.map((x) => x && x.thumbnailOverlayResumePlaybackRenderer).filter(Boolean)[0];   // the account's own progress
     const it = { id: id, title: runsText(m.title) || id, channel: (lines[0] || []).join(''), duration_s: hms(runsText(ov && ov.text)),
@@ -514,8 +518,8 @@ function lockupItem(l) {
     const cm = m.metadata && m.metadata.contentMetadataViewModel;
     const rows = ((cm && cm.metadataRows) || []).map((r) => ((r && r.metadataParts) || []).map((x) => (x && x.text && x.text.content) || '').filter(Boolean));
     const tv = (l.contentImage && l.contentImage.thumbnailViewModel) || {};
-    const ov = (tv.overlays || []).map((x) => x && x.thumbnailBottomOverlayViewModel).filter(Boolean)[0];
-    const bvs = ((ov && ov.badges) || []).map((x) => x && x.thumbnailBadgeViewModel).filter(Boolean);
+    const ov = arr(tv.overlays).map((x) => x && x.thumbnailBottomOverlayViewModel).filter(Boolean)[0];
+    const bvs = arr(ov && ov.badges).map((x) => x && x.thumbnailBadgeViewModel).filter(Boolean);
     const len = bvs.map((b) => b.text).filter(Boolean)[0];
     const it = { id: id, title: (m.title && m.title.content) || id, channel: (rows[0] || []).join(''), duration_s: hms(String(len)), meta: rows[1] || [] };
     if (!cmd.watchEndpoint) it.short = true;
@@ -918,7 +922,7 @@ Account.prototype.loadFeed = async function (which) {
 // `channel` {id} -> channel{id, items, shelves} (its page: Videos, Popular...) or channel{id, error}
 Account.prototype.channels = function () { return this.browseEv({ ev: 'channels' }, 'FEchannels', (j) => ({ items: channelTiles(j) }), 600000); };
 Account.prototype.channel = function (id) {
-    if (!CHAN_RE.test(String(id))) { this.emit({ ev: 'channel', id: String(id), error: 'bad channel' }); return Promise.resolve(); }
+    if (typeof id !== 'string' || !CHAN_RE.test(id)) { this.emit({ ev: 'channel', id: String(id), error: 'bad channel' }); return Promise.resolve(); }
     return this.browseEv({ ev: 'channel', id: id }, id, (j) => ({ items: feedItems(j).slice(0, FEED_MAX), shelves: feedShelves(j) }), 0);
 };
 // `playlists` -> playlists{items:[{id,title,count,meta,thumb}]} or playlists{error}, never kept. The TV Playlists page;
@@ -1206,8 +1210,11 @@ Audio.prototype.init = async function () {
     if (this.cc && this.mp) return;
     const someip = typeof this.opts.someip === 'string' ? require(this.opts.someip) : this.opts.someip;
     const d = await this.descriptions();
-    const cc = await someip.buildProxy(d.CommandControl, IFACES[0].inst);
-    await cc.init();
+    if (!this.cc) {   // kept once it is up: start() tries again every 5 s while the MediaPlayer below fails, a new proxy each time otherwise
+        const cc = await someip.buildProxy(d.CommandControl, IFACES[0].inst);
+        await cc.init();
+        this.cc = cc;
+    }
     const mp = await someip.buildProxy(d.MediaPlayer, IFACES[1].inst);
     await mp.init();
     const h = this.h;
@@ -1219,7 +1226,6 @@ Audio.prototype.init = async function () {
         const r = mp.subscribe({ name: 'currentItemMetadata', onReceive: safe((v) => this.opts.log('player metadata: ' + metadataLine(v))) });
         if (r && typeof r.catch === 'function') r.catch(() => {});
     } catch (e) { /* not in this firmware's MediaPlayer */ }
-    this.cc = cc;
     this.mp = mp;
 };
 Audio.prototype.waitAvailable = async function () {
@@ -1417,6 +1423,7 @@ function Daemon(o) {
     this.settle = null;    // {ms, until}: after the switch, ignore the player's stale times below ms
     this.lastTickAt = 0;
     this.thumbQ = [Promise.resolve(), Promise.resolve(), Promise.resolve()];
+    this.thumbKids = [];   // the thumb helpers running (close ends them: their 10 s timer goes with the daemon)
     this.thumbN = 0;
     this.timers = [];
     this.ready = new Promise((r) => { this.readyResolve = r; }); // leftover check done
@@ -1433,6 +1440,11 @@ function Daemon(o) {
         log: this.log, emit: (o) => this.emit(o), hasApp: () => !!this.client, shared: () => this.sockShared(), idRe: ID_RE,
         uid: () => this.remoteUid(),
         status: () => ({ state: this.state, id: this.cur ? this.cur.id : null, title: this.cur ? this.cur.title : null, elapsed: this.elapsed, total: this.total })
+    });
+    // Collect logs for Claude (carlogs.js): served by the phone remote's web uid, redacted as a log report (known)
+    this.carlogs = new (require('./carlogs.js').Share)(this.opts, {
+        log: this.log, emit: (o) => this.emit(o), shared: () => this.sockShared(), uid: () => this.remoteUid(), known: () => this.known(),
+        cacheDir: this.opts.cacheDir, trustUid: this.opts.mgrUid
     });
     this.account = new Account(this.opts, (o) => this.emit(o), () => tvClient(this.hl, this.gl));
 }
@@ -1730,7 +1742,7 @@ Daemon.prototype.freshInfo = function (id) {
     try { return Date.now() - fs.statSync(this.infoFile(id)).mtime.getTime() < this.opts.infoMaxMs; } catch (e) { return false; }
 };
 Daemon.prototype.prefetch = function (id) {
-    if (!ID_RE.test(String(id)) || !this.opts.spare) return undefined;
+    if (!isVid(id) || !this.opts.spare) return undefined;
     if (this.extracting) { if (this.extracting.id !== id) this.nextPrefetch = id; return undefined; }
     if (isPlayable(path.join(this.opts.cacheDir, id)) || this.preparing === id || this.freshInfo(id)) return undefined;
     // info/ and its stale files: the fetcher makes and prunes them (extract), root never writes below ytdlp/
@@ -1786,16 +1798,54 @@ Daemon.prototype.pickRam = function () {
     } catch (e) { this.log('ram dir ' + d + ': ' + e.message + ': not used'); }
     return null;
 };
+// A fetch uid's folder goes in two steps. At once: moved into .trash beside it (a rename in root's own folder, so p is
+// free for whoever comes next, as every caller expects). Then emptied there by its owner, without waiting: rm -rf of a
+// large folder on slow flash would hold every SOME/IP event, the socket, the watchdog and the timers until it is done
+// (up to its 30 s). What a daemon killed meanwhile leaves in .trash, the next start empties (sweepTrash).
+const TRASH_DIR = '.trash';
+let trashN = 0;
 Daemon.prototype.rmTree = function (p) {
     let st;
     try { st = fs.lstatSync(p); } catch (e) { return; }
     if (!st.isDirectory() || st.uid === 0) { rmrf(p); return; }   // root's own: rm never runs as root
     if (inRanges(this.appRanges(), st.uid)) throw new Error('rm ' + p + ': owned by app uid ' + st.uid + ', left alone');
-    // the owner (the fetch uid, or one it had before); its gid as every fetch spawn's: the same number
-    const ids = this.opts.noSetuid ? {} : { uid: st.uid, gid: st.uid };
-    const r = cp.spawnSync('/bin/rm', ['-rf', '--', p], Object.assign(ids, { cwd: '/', env: {}, stdio: 'ignore', timeout: 30000 }));
-    if (r.error) this.log('rm ' + p + ': ' + r.error.message);   // (exit 1 is normal: it cannot remove p itself, root's cache/ holds it)
-    try { fs.rmdirSync(p); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    const bin = path.join(path.dirname(p), TRASH_DIR), t = path.join(bin, path.basename(p) + '.' + Date.now() + '.' + (++trashN));
+    try {
+        if (!fs.existsSync(bin)) fs.mkdirSync(bin, 0o711);   // (0711: its owner's rm passes through, nobody lists it)
+        const bs = fs.lstatSync(bin);
+        if (!bs.isDirectory() || bs.uid !== process.getuid()) throw new Error(bin + ' is not our own folder');
+        fs.renameSync(p, t);
+    } catch (e) {   // no move (never seen): emptied where it is, the caller waiting
+        this.log('rm ' + p + ': not moved away (' + e.message + '), removed in place');
+        const r = cp.spawnSync('/bin/rm', ['-rf', '--', p], Object.assign(this.rmIds(st), { stdio: 'ignore' }));
+        if (r.error) this.log('rm ' + p + ': ' + r.error.message);   // (exit 1 is normal: it cannot remove p itself, root's cache/ holds it)
+        try { fs.rmdirSync(p); } catch (e2) { if (e2.code !== 'ENOENT') throw e2; }
+        return;
+    }
+    this.emptyTrash(t, st);
+};
+// rm's options: as the owner (the fetch uid, or one it had before); its gid as every fetch spawn's: the same number
+Daemon.prototype.rmIds = function (st) {
+    return Object.assign(this.opts.noSetuid ? {} : { uid: st.uid, gid: st.uid }, { cwd: '/', env: {}, timeout: 30000 });
+};
+// t (in a .trash, owned as st says) emptied by its owner, then root removes the folder itself; nothing waits for it
+Daemon.prototype.emptyTrash = function (t, st) {
+    const done = (e) => {
+        if (e && typeof e.code !== 'number') this.log('rm ' + t + ': ' + e.message);   // (exit 1 is normal: it cannot remove t itself, root's .trash holds it)
+        try { fs.rmdirSync(t); } catch (e2) { if (e2.code !== 'ENOENT') this.log('rm ' + t + ': ' + e2.message + ' (left for the next start)'); }
+    };
+    try { cp.execFile('/bin/rm', ['-rf', '--', t], this.rmIds(st), done); } catch (e) { done(e); }
+};
+// at start: what an earlier run moved into dir's .trash and did not get to empty
+Daemon.prototype.sweepTrash = function (dir) {
+    const bin = path.join(dir, TRASH_DIR);
+    list(bin).forEach((n) => {
+        const t = path.join(bin, n);
+        try {
+            const st = fs.lstatSync(t);
+            if (!st.isDirectory() || st.uid === 0) rmrf(t); else if (!inRanges(this.appRanges(), st.uid)) this.emptyTrash(t, st);
+        } catch (e) { this.log('rm ' + t + ': ' + e.message); }
+    });
 };
 
 // cache/ must be root's own real folder, else a swapped one points every root step in it elsewhere: refuse to start.
@@ -1819,10 +1869,14 @@ Daemon.prototype.appRanges = function () {
 Daemon.prototype.start = async function () {
     this.checkCacheDir();
     try { mkdirp(this.opts.logDir); } catch (e) { this.log('log dir: ' + e.message); }
+    const sp = path.join(this.opts.cacheDir, 'speech');   // Read aloud: a clip a daemon killed mid-speech left (a title, as audio)
+    list(sp).forEach((x) => { try { fs.unlinkSync(path.join(sp, x)); } catch (e) { /* gone */ } });
     this.ram = this.pickRam();
     this.log(this.ram ? 'video windows in RAM: ' + this.ram : 'video windows on flash: no tmpfs mounted at ' + this.opts.ramDir);
+    [this.opts.cacheDir, this.ram].forEach((d) => { if (d) this.sweepTrash(d); });
     this.listen();
     this.rc.cleanup();   // a phone remote rule an earlier run left (a crash): removed; nothing listens until it is turned on
+    this.carlogs.cleanup();   // the same for Collect logs, and a car-logs file an earlier run left
     // the uplink learns our fetch uid at start (its 5 s rescan), before anyone signs in
     if (this.childFetch && this.fetchUid === null) { try { this.fetchUid = pickFetchUid(this.opts); } catch (e) { this.log('internet uid: ' + e.message); } }
     this.timers.push(setInterval(() => this.guard(() => this.watchdog()), 1000));
@@ -2055,6 +2109,7 @@ Daemon.prototype.onLine = function (line) {
     case 'health': return this.health();
     case 'related': return this.related(m.id);
     case 'remote': return this.remote(m.on, m.lang);   // 0.4.1
+    case 'collect_logs': return this.carlogs.set(m.on);   // local fork (cap carlogs): on, off, or no on: the state
     case 'proxy': return this.proxy(m.mode);
     case 'library': return this.sendLibrary();   // 0.5.0
     case 'download': return this.download(m.id, m.meta, m.quality);
@@ -2086,23 +2141,23 @@ Daemon.prototype.health = function () { return require('./health.js').run(this, 
 // per video and language, dropped at sign-out. After marilykinson-glitch's fork (GPL-3.0)
 const RELATED_KEEP = 600000;
 Daemon.prototype.related = async function (id) {
-    if (!ID_RE.test(String(id))) return this.emit({ ev: 'related', id: String(id), error: 'bad id' });
+    if (!isVid(id)) return this.emit({ ev: 'related', id: String(id), error: 'bad id' });
     const key = id + '/' + (this.hl || '') + '/' + (this.gl || ''), g = this.account.gen;
     const c = this.relatedKept || (this.relatedKept = {}), k = c[key];
     if (k && k.g === g && Date.now() - k.t < RELATED_KEEP) return this.emit({ ev: 'related', id: id, items: k.items });
     const body = { context: { client: tvClient(this.hl, this.gl) }, videoId: id };
     const ask = (tok) => this.account.json('POST', YT + '/youtubei/v1/next', body, tok ? { Authorization: 'Bearer ' + tok } : null);
-    let r;
+    let r, items;
     try {
         const tok = await this.account.token(false).catch(() => null);
         r = await ask(tok);
         if (r.status === 401 && tok) r = await ask(null);
         if (r.status !== 200 || !r.j) throw new Error('next ' + r.status);
+        items = feedItems(r.j).filter((x) => x.id !== id).slice(0, FEED_MAX);   // (an answer it cannot read is no fault: the video plays on)
     } catch (e) {
         this.log('related: ' + e.message);
         return this.emit({ ev: 'related', id: id, error: e.noUid ? e.message : 'related offline' });
     }
-    const items = feedItems(r.j).filter((x) => x.id !== id).slice(0, FEED_MAX);
     Object.keys(c).forEach((x) => { if (Date.now() - c[x].t >= RELATED_KEEP) delete c[x]; });   // old ones go: no unbounded map
     c[key] = { t: Date.now(), g: g, items: items };
     return this.emit({ ev: 'related', id: id, items: items });
@@ -2510,17 +2565,18 @@ Daemon.prototype.search = async function (q) {
     if (!q) return this.emit({ ev: 'error', msg: 'empty search' });
     const ask = (tok) => this.account.json('POST', YT + '/youtubei/v1/search', { context: { client: tvClient(this.hl, this.gl) }, query: q },
         tok ? { Authorization: 'Bearer ' + tok } : null);
-    let r;
+    let r, items;
     try {
         const tok = await this.account.token(false).catch(() => null);
         r = await ask(tok);
         if (r.status === 401 && tok) r = await ask(null);
         if (r.status !== 200 || !r.j) throw new Error('search ' + r.status);
+        items = feedItems(r.j).slice(0, FEED_MAX);   // (an answer it cannot read is no fault: the video plays on)
     } catch (e) {
         this.log('search: ' + e.message);
         return this.emit({ ev: 'error', msg: e.noUid ? e.message : 'search offline' });
     }
-    return this.emit({ ev: 'results', q: q, items: feedItems(r.j).slice(0, FEED_MAX) });
+    return this.emit({ ev: 'results', q: q, items: items });
 };
 Daemon.prototype.thumb = async function (id) {
     if (!isVid(id)) return this.emit({ ev: 'error', msg: 'bad id' });
@@ -2554,11 +2610,13 @@ Daemon.prototype.thumbFetch = function (id) {
         const out = [], err = [];
         let size = 0;
         const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch (e) { /* gone */ } }, 10000);
+        const gone = () => { clearTimeout(timer); this.thumbKids = this.thumbKids.filter((x) => x !== child); };
+        this.thumbKids.push(child);
         child.stdout.on('data', (c) => { size += c.length; if (size <= 230400) out.push(c); });
         child.stderr.on('data', (c) => err.push(c));
-        child.on('error', (e) => { clearTimeout(timer); reject(e); });
+        child.on('error', (e) => { gone(); reject(e); });
         child.on('close', (code, sig) => {
-            clearTimeout(timer);
+            gone();
             if (code === 0 && size === 230400) return resolve(Buffer.concat(out));
             return reject(new Error('thumb helper ' + (sig || 'exit ' + code) + ', ' + size + ' bytes: ' + Buffer.concat(err).toString('utf8', 0, 200).trim()));
         });
@@ -3244,7 +3302,7 @@ Daemon.prototype.hush = function (why, resume) {
     return this.speech ? this.sayDone(this.speech, 'done', 'ended by ' + why, resume) : undefined;
 };
 // a play, a stop or an error takes the player: s forgotten (no resume, nothing told), its helper killed and timer
-// cleared; its clip goes with the caller's own release
+// cleared, its file removed; its clip goes with the caller's own release
 Daemon.prototype.sayDrop = function (why) {
     const s = this.speech;
     if (!s) return;
@@ -3252,6 +3310,7 @@ Daemon.prototype.sayDrop = function (why) {
     s.ending = true;
     clearTimeout(s.timer);
     if (s.child) { try { s.child.kill('SIGKILL'); } catch (e) { /* gone */ } }
+    try { fs.unlinkSync(path.join(this.opts.cacheDir, 'speech', 'say-' + s.n + '.mp3')); } catch (e) { /* none made */ }
     this.log('say ' + s.n + ' dropped: ' + why);
 };
 // The player stopped (our STOP, or it ran dry): start the file again at stoppedAt. Stopped, it ignores playFile and PLAY
@@ -3363,7 +3422,8 @@ Daemon.prototype.requality = async function (quality) {
 // the same video fetched again at quality (height h) from where it is, paused if it was (a restart under way: its place)
 Daemon.prototype.refetch = async function (quality, h) {
     const c = this.cur, was = this.restart;
-    const restore = { ms: was ? was.ms : this.elapsed, paused: was ? was.paused : this.state === 'paused', fill: was ? was.fill : undefined, height: h, restore: true };
+    const held = this.state === 'paused' && !(this.speech && this.speech.resume);   // (paused for Read aloud is not paused: stop() drops the say)
+    const restore = { ms: was ? was.ms : this.elapsed, paused: was ? was.paused : held, fill: was ? was.fill : undefined, height: h, restore: true };
     this.restart = restore;
     await this.stop(null);
     if (this.restart !== restore) return undefined;   // stopped, replaced or asked again meanwhile: this one is cancelled
@@ -3543,6 +3603,17 @@ Daemon.prototype.spawnYtdec = function (seekMs) {
     if (c.fill) args.push('--fill');
     if (c.noUpscale) args.push('--no-upscale');
     args.push('--log', path.join(this.opts.logDir, 'ytdec.log'));
+    // ytdec runs as root and opens these by name in a folder the fetch uid owns: never started on a link or anything
+    // but a plain file (none yet is fine: it waits for them). This narrows the window and does not close it: ytdec
+    // opens them after this look, so its own opens need O_NOFOLLOW too (native/ytdec, at its next build)
+    const odd = ['index.bin', 'video.h264', 'video.h264.part'].filter((f) => {
+        try { return !fs.lstatSync(path.join(c.vdir || c.dir, f)).isFile(); } catch (e) { return false; }
+    });
+    if (odd.length) {
+        this.log('ytdec not started: ' + odd.join(', ') + ' in ' + (c.vdir || c.dir) + ' is no plain file (a symlink?)');
+        this.emit({ ev: 'error', msg: 'video failed, audio only' });
+        return undefined;
+    }
     let child;
     try {
         child = cp.spawn(this.opts.ytdec, args, { stdio: ['pipe', 'pipe', 'ignore'] });
@@ -3658,10 +3729,13 @@ Daemon.prototype.close = async function () {
     this.timers.forEach(clearInterval);
     [this.spare, this.extracting, this.ytdlpRun].forEach((x) => { if (x) { try { x.child.kill('SIGKILL'); } catch (e) { /* gone */ } } });
     this.spare = this.extracting = this.ytdlpRun = null;
+    this.thumbKids.forEach((x) => { try { x.kill('SIGKILL'); } catch (e) { /* gone */ } });   // (else each outlives the daemon: nothing is left to end it)
     this.account.close();
     const rc = this.rc.close();   // the phone remote off and its rule removed, alongside the audio release (4 s exit)
+    const cl = this.carlogs.close();   // Collect logs: the collector or the server stopped, the file deleted, the rule removed
     await Promise.all([this.stop(null), this.stopDownload()]);   // (a cut download starts again from scratch at the next start)
     await rc;
+    await cl;
     if (this.client) this.client.destroy();
     if (this.server) this.server.close();
 };

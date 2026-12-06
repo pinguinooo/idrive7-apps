@@ -25,8 +25,9 @@ const ytlog = path.join(tmp, 'ytdec.calls');
 fs.mkdirSync(cache); fs.mkdirSync(srcGen);
 ['org_genivi_am_commandinterface_CommandControl.json', 'de_bmw_infotainment_entertainment_mediaplayer_MediaPlayer.json']
     .forEach((f) => fs.writeFileSync(path.join(srcGen, f), JSON.stringify({ name: f })));
-const fakeYtdec = path.join(__dirname, 'fake_ytdec.js');
-fs.chmodSync(fakeYtdec, 0o755);
+// the stand-in for ytdec, run by this Node: its own "#!/usr/bin/env node" would take the PATH's (another version, or none)
+const fakeYtdec = path.join(tmp, 'fake_ytdec');
+fs.writeFileSync(fakeYtdec, '#!/bin/sh\nexec "' + process.execPath + '" "' + path.join(__dirname, 'fake_ytdec.js') + '" "$@"\n', { mode: 0o755 });
 process.env.FAKE_YTDEC_LOG = ytlog;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const setMode = (m) => fs.writeFileSync(ytlog + '.mode', m);
@@ -157,12 +158,17 @@ async function main() {
     mkVideo('DemoVideo01', { mtime: Date.now() - 1000 });
     mkVideo('PPPPPPPPPPP', { mtime: Date.now() - 1500 });
     mkVideo('DemoVideo02', { files: ['audio.m4a', 'index.bin', 'video.h264.part'], mtime: Date.now() - 2000 });
+    fs.mkdirSync(path.join(cache, 'speech')); fs.writeFileSync(path.join(cache, 'speech', 'say-7.mp3'), 'x');   // a daemon killed mid-speech
     await d.start();
     let c = await client(d.opts.sock);
 
     await t('leftover 1046 connection removed at start, others kept', async () => {
         assert.deepStrictEqual(called('disconnect').map((x) => x.a.mainConnectionID), [7]);
         assert.ok(conns.some((x) => x.mainConnectionID === 15));
+    });
+
+    await t('Read aloud: a clip a killed daemon left on flash is gone at start', async () => {
+        assert.deepStrictEqual(fs.readdirSync(path.join(cache, 'speech')), []);
     });
 
     await t('library: nothing downloaded yet; thumb read from the cache', async () => {
@@ -548,6 +554,87 @@ async function main() {
         } finally { d.opts.sayMs = 20000; d.opts.ttsCmd = ttsWas[0]; d.opts.ttsData = ttsWas[1]; if (d.micHeld) d.micRelease('test end'); }
     });
 
+    const sayOff = () => { d.opts.ttsCmd = ttsWas[0]; d.opts.ttsData = ttsWas[1]; };
+    await t('say: a clip dropped by a stop or by a play leaves no file on flash', async () => {
+        const sp = path.join(cache, 'speech');
+        sayOn();
+        try {
+            await speakingOver();
+            assert.strictEqual(fs.readdirSync(sp).length, 1, 'the clip being said');
+            await stopped();
+            assert.deepStrictEqual(fs.readdirSync(sp), [], 'dropped by the stop');
+            await speakingOver();
+            assert.strictEqual(fs.readdirSync(sp).length, 1);
+            c.send({ cmd: 'play', id: 'DemoVideo01', rect: '1280x720' });
+            await sees((x) => x.ev === 'state' && x.state === 'playing', 'the video playing');
+            assert.deepStrictEqual(fs.readdirSync(sp), [], 'dropped by the play');
+            await stopped();
+        } finally { sayOff(); }
+    });
+    await t('say: a quality restart while it speaks over a playing video starts that video playing again, not paused; the user\'s own pause is kept', async () => {
+        const play = d.play, rm = d.rmTree, got = [];
+        // what the restart would play with (the restart itself: WP2's tests): its place and whether paused
+        const restart = async () => {
+            d.play = async function () { got.push(arguments[6]); };
+            d.rmTree = () => {};
+            try { await d.refetch('360', 360); } finally { d.play = play; d.rmTree = rm; d.restart = null; }
+            return [got[got.length - 1].ms, got[got.length - 1].paused];
+        };
+        sayOn();
+        try {
+            await speakingOver();
+            assert.deepStrictEqual(await restart(), [10000, false], 'the pause was the say\'s');
+            await stopped();
+            await playing(); tick(10000);
+            c.send({ cmd: 'pause' });
+            await sees((x) => x.ev === 'state' && x.state === 'paused', 'paused');
+            c.clear(); c.send({ cmd: 'say', text: 'Paused' });
+            await sees(sayEv('speaking'), 'speaking');
+            assert.deepStrictEqual(await restart(), [10000, true]);
+        } finally { sayOff(); }
+        await stopped();
+    });
+    await t('say: the app going away while it speaks stops it all: nothing left speaking, its clip gone from flash, the player released', async () => {
+        sayOn();
+        try {
+            await speakingOver();
+            c.destroy();
+            await comes(() => d.state === 'idle' && ours().length === 0, 'idle, the player released');
+            assert.strictEqual(d.speech, null);
+            assert.deepStrictEqual(fs.readdirSync(path.join(cache, 'speech')), []);
+            assert.strictEqual(d.child, null);
+            assert.ok(logs.some((l) => /^say \d+ dropped: stop idle$/.test(l)), logs.slice(-4).join(' | '));
+        } finally { sayOff(); c = await client(d.opts.sock); }
+    });
+    await t('search and related while a video plays: an answer of another shape never stops it (a field of the wrong type reads as empty; a tile that cannot be read: offline)', async () => {
+        const was = [yt.search, yt.next];
+        // the real search answer with every lockup changed by f
+        const odd = (f) => {
+            const j = JSON.parse(JSON.stringify(SEARCH));
+            (function walk(o) { if (!o || typeof o !== 'object') return; if (o.lockupViewModel) f(o.lockupViewModel); Object.keys(o).forEach((k) => walk(o[k])); }(j));
+            return () => ({ status: 200, body: JSON.stringify(j) });
+        };
+        try {
+            await playing(); tick(5000); c.clear();
+            yt.search = yt.next = odd((l) => { l.contentImage.thumbnailViewModel.overlays = {}; });
+            c.send({ cmd: 'search', q: 'shape' });
+            const r = await sees((x) => x.ev === 'results' || x.ev === 'error', 'an answer');
+            assert.deepStrictEqual((r.items || []).map((x) => [x.id, x.duration_s]), [['f7NwyBnIRTE', null], ['PJx173L9jWw', null], ['OR6rRQ1fAzM', null]], JSON.stringify(r));
+            c.send({ cmd: 'related', id: 'SHAPEVIDEO1' });
+            assert.strictEqual(((await sees((x) => x.ev === 'related', 'related')).items || []).length, 3);
+            yt.search = yt.next = odd((l) => { l.metadata.lockupMetadataViewModel.metadata.contentMetadataViewModel.metadataRows = [{ metadataParts: 5 }]; });
+            c.clear();
+            c.send({ cmd: 'search', q: 'shape two' });
+            await sees((x) => x.ev === 'error' && x.msg === 'search offline', 'search offline');
+            c.send({ cmd: 'related', id: 'SHAPEVIDEO2' });
+            assert.strictEqual((await sees((x) => x.ev === 'related', 'related')).error, 'related offline');
+            await sleep(100);
+            assert.strictEqual(d.state, 'playing');
+            assert.ok(!c.evs.some((x) => x.ev === 'state' || /internal error/.test(x.msg || '')), JSON.stringify(c.evs));
+        } finally { yt.search = was[0]; yt.next = was[1]; }
+        await stopped();
+    });
+
     await t('app disconnect stops within 1 s', async () => {
         await playing();
         const child = d.child;
@@ -567,6 +654,24 @@ async function main() {
         await c.waitFor((x) => x.ev === 'state' && x.state === 'idle');
         assert.strictEqual(ours().length, 0);
         assert.strictEqual(d.child, null);
+    });
+
+    await t('ytdec (root) is never started on a video file that is a symlink: audio only, the link not followed', async () => {
+        const dir = mkVideo('LinkVideo01'), v = path.join(dir, 'video.h264'), secret = path.join(tmp, 'roots-own.txt');
+        fs.writeFileSync(secret, 'x');
+        fs.unlinkSync(v); fs.symlinkSync(secret, v);
+        await sleep(500); fs.writeFileSync(ytlog, ''); c.clear();
+        try {
+            c.send({ cmd: 'play', id: 'LinkVideo01', rect: '1280x720' });
+            await c.waitFor((x) => x.ev === 'state' && x.state === 'playing');
+            await c.waitFor((x) => x.ev === 'error' && /audio only/.test(x.msg));
+            await sleep(300);
+            assert.strictEqual(d.child, null);
+            assert.deepStrictEqual(ytdecLines().filter((l) => / argv /.test(l)), [], 'no ytdec');
+            assert.ok(logs.some((l) => /^ytdec not started: video\.h264 in .*LinkVideo01 is no plain file/.test(l)), logs.slice(-3).join(' | '));
+            assert.strictEqual(d.state, 'playing', 'the sound plays on');
+            await stopped();
+        } finally { rmrf(dir); }
     });
 
     await t('ytdec dies -> one restart with seek to the clock; second death -> error, audio keeps playing', async () => {
@@ -1521,8 +1626,8 @@ async function main() {
         assert.ok(d.ytdlpNext <= Date.now() + 700, 'again in ytdlpRetryMs');
         assert.ok(logs.some((l) => l === 'yt-dlp update: yt-dlp releases: offline'), logs.slice(-3).join(' | '));
         Object.assign(d.opts, { leaseFile: '/nonexistent/lease.json' }); d.ytdlpNext = Infinity;
-        fs.rmSync(path.join(ytc, 'pyz'), { recursive: true, force: true }); fs.unlinkSync(path.join(stateDir, 'ytdlp.json')); d.ytdlpOn = undefined;
-        ['UPDATEDPYZ1', 'UPDATEFAIL1', 'UPDATEGONE1'].forEach((id) => fs.rmSync(path.join(cache, id), { recursive: true, force: true }));
+        rmrf(path.join(ytc, 'pyz')); fs.unlinkSync(path.join(stateDir, 'ytdlp.json')); d.ytdlpOn = undefined;
+        ['UPDATEDPYZ1', 'UPDATEFAIL1', 'UPDATEGONE1'].forEach((id) => rmrf(path.join(cache, id)));
         fs.writeFileSync(ctl, '');
     });
 
@@ -2457,6 +2562,19 @@ async function main() {
         ['TTTTTTTTTT1', 'TTTTTTTTTT2'].forEach((v) => { fs.unlinkSync(path.join(cache, v, 'thumb.rgba')); fs.rmdirSync(path.join(cache, v)); });
     });
 
+    await t('thumbs: close ends a helper still running, none outlives the daemon', async () => {
+        const tlog = path.join(tmp, 'thumb-close.log');
+        const x = new Daemon({ someip: someip, srcGen: srcGen, cacheDir: path.join(tmp, 'cache-tc'), logDir: tmp, accountFile: path.join(tmp, 'acct-tc.json'), noSetuid: true,
+            thumbCmd: [process.execPath, path.join(__dirname, 'fake_thumb.js'), tlog], ytRequest: fakeYt, log: () => {} });
+        const p = x.thumb('HANGTHUMB01');   // (H: a helper that never answers)
+        await waitUntil(() => fs.existsSync(tlog));
+        const pid = x.thumbKids[0].pid;
+        await x.close();
+        await p;
+        await waitUntil(() => { try { process.kill(pid, 0); return false; } catch (e) { return true; } });
+        assert.deepStrictEqual(x.thumbKids, []);
+    });
+
     await t('channels: the FEchannels tiles -> id, name, @handle; videos, playlists and repeats skipped', async () => {
         const { channelTiles } = require('../ytd.js');
         const line = (txt) => ({ lineRenderer: { items: [{ lineItemRenderer: { text: { simpleText: txt } } }] } });
@@ -2605,6 +2723,34 @@ async function main() {
         assert.deepStrictEqual(got, [['setTime', 1], ['setTime', 1], ['setTime', 25000]]);
     });
 
+    await t('audio init: while the MediaPlayer fails, CommandControl is built once and kept for the next tries', async () => {
+        const built = [];
+        let fails = 2;
+        const a = new Audio({ log: () => {}, someip: { buildProxy: async (cfg) => {
+            built.push(cfg);
+            return { init: async () => { if (cfg === 'mp' && fails-- > 0) throw new Error('no MediaPlayer'); }, subscribe: () => {} };
+        } } }, { time: () => {}, state: () => {}, error: () => {} });
+        a.descriptions = async () => ({ CommandControl: 'cc', MediaPlayer: 'mp' });
+        await a.init().then(() => assert.fail('the MediaPlayer is not there'), () => {});
+        await a.init().then(() => assert.fail('nor now'), () => {});
+        await a.init();
+        assert.deepStrictEqual(built, ['cc', 'mp', 'mp', 'mp']);
+        assert.ok(a.cc && a.mp);
+    });
+
+    await t('prefetch, related, channel: an id that is no string (an array of one id) is refused, nothing thrown or looked up', async () => {
+        const evs = [];
+        const x = new Daemon({ cacheDir: path.join(tmp, 'cache-ids'), accountFile: path.join(tmp, 'acct-ids.json'), noSetuid: true, spare: true,
+            ytRequest: async () => { throw new Error('asked YouTube'); }, log: () => {} });
+        x.emit = (o) => evs.push(o);
+        x.spawnJob = () => { throw new Error('a lookup started'); };
+        assert.strictEqual(x.prefetch(['AAAAAAAAAAA']), undefined);
+        await x.related(['AAAAAAAAAAA']);
+        await x.account.channel(['UCdemo000000000000000001']);
+        assert.deepStrictEqual(evs, [{ ev: 'related', id: 'AAAAAAAAAAA', error: 'bad id' }, { ev: 'channel', id: 'UCdemo000000000000000001', error: 'bad channel' }]);
+        x.account.close();
+    });
+
     await t('LRU keeps 6 newest, never the playing one', async () => {
         const lru = path.join(tmp, 'lru');
         fs.mkdirSync(lru);
@@ -2699,8 +2845,8 @@ async function main() {
     });
 
     await t('hello: service version and caps; lang / region kept for the connection; a bad one dropped, never refused', async () => {
-        const FROZEN = ['health', 'related', 'hist', 'ytdlp', 'remote', 'proxy', 'stream', 'download', 'loop'];
-        assert.deepStrictEqual(CAPS, ['related', 'hist', 'health', 'remote', 'ytdlp', 'download', 'proxy', 'loop'], 'what of the protocol answers for real (WP1: related, hist; WP4: health; WP9: remote; WP6: ytdlp; 0.5.0: download; 0.5.3: proxy, store or off; 0.5.8: loop)');
+        const FROZEN = ['health', 'related', 'hist', 'ytdlp', 'remote', 'proxy', 'stream', 'download', 'loop', 'carlogs'];
+        assert.deepStrictEqual(CAPS, ['related', 'hist', 'health', 'remote', 'ytdlp', 'download', 'proxy', 'loop', 'carlogs'], 'what of the protocol answers for real (WP1: related, hist; WP4: health; WP9: remote; WP6: ytdlp; 0.5.0: download; 0.5.3: proxy, store or off; 0.5.8: loop; this fork: carlogs)');
         assert.ok(CAPS.every((x) => FROZEN.indexOf(x) >= 0), 'caps only from the frozen names');
         c.clear();
         c.send({ cmd: 'hello', app: '0.4.0', lang: 'ru', region: 'RU' });
@@ -3254,9 +3400,11 @@ async function main() {
         di.account.close();
     });
 
-    await t('WP3 rmTree: a fetch-owned folder is emptied by its owner (rm -rf as that uid), then root rmdirs it; prune goes through it and skips .sb', async () => {
-        const runs = [], own = (p) => { if (root) cp.execSync('chown -hR 4242:4242 ' + p); };   // as root (Docker): a fetch uid's tree
-        cp.spawnSync = function (cmd, args, o) { runs.push([cmd, args, o]); return realSpawnSync.apply(cp, arguments); };
+    const realExecFile = cp.execFile, own = (p) => { if (root) cp.execSync('chown -hR 4242:4242 ' + p); };   // as root (Docker): a fetch uid's tree
+    const trashOf = (dir) => { try { return fs.readdirSync(path.join(dir, '.trash')); } catch (e) { return []; } };
+    await t('WP3 rmTree: a fetch-owned folder is moved to .trash at once, emptied there by its owner (rm -rf as that uid), then root rmdirs it; prune goes through it and skips .sb', async () => {
+        const runs = [];
+        cp.execFile = function (cmd, args, o) { runs.push([cmd, args, o]); return realExecFile.apply(cp, arguments); };
         try {
             const vid = path.join(wcache, 'RMRMRMRMRM1'), away = path.join(wroot, 'away2');
             fs.mkdirSync(vid); fs.mkdirSync(away);
@@ -3264,9 +3412,12 @@ async function main() {
             fs.symlinkSync(away, path.join(vid, 'link'));
             own(vid);
             ds.rmTree(vid);
-            assert.deepStrictEqual(runs.map((r) => [r[0], r[1]]), [['/bin/rm', ['-rf', '--', vid]]]);
+            assert.ok(!fs.existsSync(vid), 'out of the way at once');
+            assert.deepStrictEqual(runs.map((r) => [r[0], r[1].slice(0, 2), path.dirname(r[1][2])]), [['/bin/rm', ['-rf', '--'], path.join(wcache, '.trash')]]);
+            assert.ok(/^RMRMRMRMRM1\.\d+\.\d+$/.test(path.basename(runs[0][1][2])), runs[0][1][2]);
             assert.deepStrictEqual([runs[0][2].env, runs[0][2].cwd], [{}, '/']);
-            assert.ok(!fs.existsSync(vid) && fs.existsSync(path.join(away, 'keep.txt')));
+            await waitUntil(() => trashOf(wcache).length === 0);
+            assert.ok(fs.existsSync(path.join(away, 'keep.txt')));
             // prune: every id folder through it; .sb/<id>.json goes with its folder, a protected one stays; .sb itself untouched
             runs.length = 0;
             const sbd = path.join(wcache, '.sb');
@@ -3277,19 +3428,38 @@ async function main() {
             const removed = ds.prune();
             ds.preparing = null;
             assert.deepStrictEqual(removed.sort(), ['PRPRPRPRPR1', 'PRPRPRPRPR2', 'SBSBSBSBSB1']);
-            assert.deepStrictEqual(runs.map((r) => r[1][2]).sort(), removed.map((id) => path.join(wcache, id)));
+            assert.deepStrictEqual(runs.map((r) => path.basename(r[1][2]).split('.')[0]).sort(), removed);
+            assert.ok(removed.every((id) => !fs.existsSync(path.join(wcache, id))));
             assert.deepStrictEqual(fs.readdirSync(sbd), ['KEEPKEEPKE1.json']);
-        } finally { cp.spawnSync = realSpawnSync; }
+            await waitUntil(() => trashOf(wcache).length === 0);
+        } finally { cp.execFile = realExecFile; }
         // as root: rm runs as the folder's owner (the fetch uid), never root
         const vid3 = path.join(wroot, 'cache2', 'OWNEROWNER1');
         fs.mkdirSync(vid3); own(vid3);
         const st = fs.lstatSync(vid3), seen = [];
         const di = new Daemon({ cacheDir: path.join(wroot, 'cache2'), noSetuid: false, ytRequest: fakeYt, accountFile: path.join(wroot, 'account.json'), log: () => {} });
-        cp.spawnSync = (cmd, args, o) => { seen.push(o); return { status: 1 }; };
-        try { di.rmTree(vid3); } finally { cp.spawnSync = realSpawnSync; }
+        cp.execFile = (cmd, args, o, cb) => { seen.push(o); cb(Object.assign(new Error('exit 1'), { code: 1 })); };
+        try { di.rmTree(vid3); } finally { cp.execFile = realExecFile; }
         assert.deepStrictEqual([seen[0].uid, seen[0].gid], [st.uid, st.uid], 'gid = uid, as every fetch spawn');
-        assert.ok(!fs.existsSync(vid3), 'root rmdirs the emptied folder');
+        assert.ok(!fs.existsSync(vid3) && trashOf(path.join(wroot, 'cache2')).length === 0, 'root rmdirs the emptied folder');
         di.account.close();
+    });
+
+    await t('rmTree never waits for rm (a large folder on slow flash): the path is free at once, the folder emptied behind; what a killed daemon left in .trash goes at the next start', async () => {
+        const vid = path.join(wcache, 'SLOWSLOWSL1'), held = [];
+        fs.mkdirSync(vid); fs.writeFileSync(path.join(vid, 'video.h264'), 'v'); own(vid);
+        cp.execFile = (cmd, args) => { held.push(args[2]); };   // an rm that has not finished (the daemon killed meanwhile)
+        cp.spawnSync = () => { throw new Error('waited for rm'); };
+        try {
+            ds.rmTree(vid);
+            assert.ok(!fs.existsSync(vid), 'gone at once');
+            fs.mkdirSync(vid);   // the next fetch into the same folder
+            assert.ok(held.length === 1 && fs.existsSync(path.join(held[0], 'video.h264')), 'being emptied elsewhere');
+        } finally { cp.execFile = realExecFile; cp.spawnSync = realSpawnSync; }
+        ds.sweepTrash(wcache);
+        await waitUntil(() => trashOf(wcache).length === 0);
+        assert.ok(fs.existsSync(vid), 'the new folder is not touched');
+        fs.rmdirSync(vid);
     });
 
     await t('WP3 pruneCache (the plain function): .sb is not a video, never listed or removed', async () => {
@@ -3307,9 +3477,10 @@ async function main() {
         fs.mkdirSync(vid);
         fs.lstatSync = function (p) { const st = realLstat.apply(fs, arguments); if (p === vid) st.uid = 20500; return st; };
         cp.spawnSync = function () { runs.push(arguments); return realSpawnSync.apply(cp, arguments); };
+        cp.execFile = function () { runs.push(arguments); return realExecFile.apply(cp, arguments); };
         try {
             assert.throws(() => wds[0].rmTree(vid), /owned by app uid 20500/);
-        } finally { fs.lstatSync = realLstat; cp.spawnSync = realSpawnSync; }
+        } finally { fs.lstatSync = realLstat; cp.spawnSync = realSpawnSync; cp.execFile = realExecFile; }
         assert.deepStrictEqual([runs.length, fs.existsSync(vid)], [0, true]);
         fs.rmdirSync(vid);
     });
@@ -4340,7 +4511,9 @@ async function main() {
             dr.start();
             await waitUntil(() => rules().length === 1, 3000);
             assert.deepStrictEqual(rules(), ['iifname "usb0" accept'], 'ours gone, the other rule kept');
-            assert.deepStrictEqual(nftCalls(), ['-a list chain ip filter input', 'delete rule ip filter input handle 5']);
+            // (Collect logs, carlogs.js, lists the chain at start too: its own tag, none of its rules here)
+            await waitUntil(() => nftCalls().length === 3, 3000);
+            assert.deepStrictEqual(nftCalls().sort(), ['-a list chain ip filter input', '-a list chain ip filter input', 'delete rule ip filter input handle 5']);
             app = await client(dr.opts.sock);
             assert.ok(await refused(), 'nothing on the port');
             assert.ok(!fs.existsSync(rsock), 'no remote.sock');
@@ -5071,6 +5244,8 @@ async function main() {
 
     c.destroy();
     await d.close();
+    // nothing this run started outlives it: every helper has this run's folder in its arguments
+    try { require('child_process').spawnSync('pkill', ['-KILL', '-f', tmp]); } catch (e) { /* no pkill here */ }
     console.log(results.join('\n'));
     const failed = results.filter((r) => r.indexOf('FAIL') === 0).length;
     process.exit(failed ? 1 : 0);

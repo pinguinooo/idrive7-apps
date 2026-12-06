@@ -27,6 +27,12 @@ PARKED = [
     ('D wire number read as P', "1: 'P', 2: 'R', 3: 'N', 4: 'D'", "1: 'P', 2: 'R', 3: 'N', 4: 'P'"),
     ('subscription error ignored', "return !!(sub && sub.error);", "return false;"),
     ('park not strict', "strict = park || !!(opts && opts.strict)", "strict = !!(opts && opts.strict)"),
+    ('an unknown value in a field that answered before is no opinion', "g === 'D' || g === '?';", "g === 'D';"),
+    ('an unknown stage keeps the last one', "stage = g || (stageKnown ? '?' : null);", "stage = g || stage;"),
+    ('the park window an hour long', "STALE_PARK_MS = 5000;", "STALE_PARK_MS = 3600000;"),
+    ('creeping under 0.5 km/h counts as standing', "return speed > 0 || !inP(stage, sel);", "return speed > 0.5 || !inP(stage, sel);"),
+    ('only a roll above 3 km/h forgets the selector', "if (park && speed > 0) forget();", "if (park && speed > MAX_KMH) forget();"),
+    ('the invalid speed 65535 taken for a reading', "typeof k === 'number' && k !== 65535", "typeof k === 'number'"),
 ]
 M, Y, K = 'apps/jap_ridetube/main.js', 'apps/jap_ridetube/yt.js', 'kit/runtime/parked.js'
 APP = [
@@ -53,6 +59,9 @@ APP = [
     ('typing: the search keyboard ungated', M, "            if (noTyping()) {\n                if (fromPage)", "            if (false) {\n                if (fromPage)"),
     ('typing: the channel keyboard ungated', M, "if (noTyping()) { flash(translate('Typing works only in P (Park)')); return; }", ""),
     ('typing: the Search tile asks the parked rule', M, "moving: () => noTyping(),", "moving: () => parked.moving(),"),
+    ('typing: the rule not asked again when the keyboard is ready (left P meanwhile)', M, "const p = spell(ctx.app, title, () => !noTyping());", "const p = spell(ctx.app, title);"),
+    ('the picture follows a gear or speed change only at the next 250 ms check (HMI-run screen)', M, "if (gate !== gateWas) { gateWas = gate; sync(); }", ""),
+    ('battery guard asks the picture rule (no gear reading: never pauses)', M, "if ((ps.speed !== null && !ps.stale && ps.speed > 0) || model.state !== 'playing') return;", "if (parked.moving() || model.state !== 'playing') return;"),
     # Read aloud (0.6.72, the service's cap say): off by default, never said unasked, two presses
     ('read aloud: default on', 'json', 'read_aloud', False),
     ('read aloud: the setting ignored (a press always says)', M, "if (!readAloud()) { playIt(); return; }", ""),

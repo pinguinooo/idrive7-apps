@@ -109,6 +109,8 @@ const clip = (s) => String(s).replace(/[^\x20-\x7e]/g, '?').slice(0, 200);
 function Remote(o, hooks) {
     this.o = Object.assign(defaults(), o || {});
     this.h = hooks;
+    this.tag = TAG;        // the rule's comment and the log's word (carlogs.js runs this rule code with its own)
+    this.name = 'remote';
     this.run = null;
     this.q = Promise.resolve();   // firewall changes, one at a time, in the order asked
     this.lastError = null;
@@ -127,10 +129,10 @@ Remote.prototype.nft = function (args) {
 // here). Any other failure (nft busy, timed out) rejects: a rule may be there
 Remote.prototype.handles = function () {
     return this.nft(['-a', 'list', 'chain', 'ip', 'filter', 'input']).then((out) => out.split('\n')
-        .filter((l) => l.indexOf('comment "' + TAG + '"') >= 0)
+        .filter((l) => l.indexOf('comment "' + this.tag + '"') >= 0)
         .map((l) => /# handle (\d+)\s*$/.exec(l)).filter(Boolean).map((m) => m[1]), (e) => {
         if (!/No such file or directory|ENOENT/.test(e.message)) throw e;
-        if (e.message !== this.listError) this.h.log('remote: ' + e.message + ' (no rule needed or possible)');
+        if (e.message !== this.listError) this.h.log(this.name + ': ' + e.message + ' (no rule needed or possible)');
         this.listError = e.message;
         return null;
     });
@@ -141,7 +143,7 @@ Remote.prototype.removeRules = function () {
     return this.handles().then((hs) => (hs || []).reduce((p, h) =>
         p.then(() => this.nft(['delete', 'rule', 'ip', 'filter', 'input', 'handle', h])), Promise.resolve()))
         .then(() => { this.removeError = null; }, (e) => {
-            if (e.message !== this.removeError) this.h.log('remote: rule not removed, tried again: ' + e.message);
+            if (e.message !== this.removeError) this.h.log(this.name + ': rule not removed, tried again: ' + e.message);
             this.removeError = e.message;
             this.retry = setTimeout(() => { if (!this.run) this.queued(() => this.removeRules()); }, this.o.remoteRetryMs);
             if (this.retry.unref) this.retry.unref();
@@ -156,11 +158,11 @@ Remote.prototype.ensureRule = function (iface, port) {
     return this.handles().then((hs) => {
         if (!hs || hs.length) return undefined;   // no unit firewall here, or the rule is in
         return this.nft(['insert', 'rule', 'ip', 'filter', 'input', 'iifname', '"' + iface + '"',
-            'tcp', 'dport', String(port), 'accept', 'comment', '"' + TAG + '"']);
+            'tcp', 'dport', String(port), 'accept', 'comment', '"' + this.tag + '"']);
     });
 };
 Remote.prototype.queued = function (fn) {
-    this.q = this.q.then(fn, fn).catch((e) => this.h.log('remote: ' + e.message));
+    this.q = this.q.then(fn, fn).catch((e) => this.h.log(this.name + ': ' + e.message));
     return this.q;
 };
 // the interface's IPv4 address (Node 18.0-18.3 says family 4), null without one

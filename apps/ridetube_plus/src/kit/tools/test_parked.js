@@ -6,7 +6,10 @@
 const assert = require('assert');
 const path = require('path');
 const P = require(path.join(__dirname, '..', 'runtime', 'parked.js'));
-const { watch, STALE_MS, STALE_PARK_MS } = P;
+const { watch } = P;
+// the windows, written out here: a test that imported them would pass whatever they were changed to
+const STALE_MS = 5000, STALE_PARK_MS = 5000;
+assert.deepStrictEqual([P.STALE_MS, P.STALE_PARK_MS, P.MAX_KMH], [STALE_MS, STALE_PARK_MS, 3], 'the windows and the games\' 3 km/h');
 
 let cb = null, t = 0;
 const ctx = { signals: { watch: (iface, inst, h) => { cb = h.statusCarSpeed2; return Promise.resolve({}); } } };
@@ -76,6 +79,16 @@ const tick = () => new Promise((r) => setImmediate(r));
     assert.strictEqual(p.moving(), false, 'that P, then 0 km/h: the picture');
     c.stage(1);
     assert.strictEqual(p.moving(), false, 'a new P: the picture again');
+    // exactly 0: a P that comes while the car creeps below 1 km/h is no parked car
+    c.speed(0.4); c.stage(1);
+    assert.strictEqual(p.moving(), true, 'P while creeping at 0.4 km/h: audio only');
+    // any roll forgets the P, a slow one too (a D the app missed, creeping at 2 km/h, then a stop)
+    c.speed(0); c.stage(1);
+    assert.strictEqual(p.moving(), false, 'stopped, a new P: the picture');
+    c.speed(2); c.speed(0);
+    assert.strictEqual(p.moving(), true, 'crept at 2 km/h since that P, stopped again: audio only');
+    c.stage(1);
+    assert.strictEqual(p.moving(), false, 'a new P: the picture again');
     // the speed signal lost: older than STALE_PARK_MS
     t += STALE_PARK_MS - 1;
     assert.strictEqual(p.moving(), false, 'a reading just inside the window still counts');
@@ -93,9 +106,14 @@ const tick = () => new Promise((r) => setImmediate(r));
     c.stage(1);
     assert.strictEqual(p.moving(), false, 'a P after it came back: the picture');
     assert.ok(c.logs.some((m) => /selector lost/.test(m)), 'the loss is logged');
-    // the invalid speed (65535) is no reading: the window runs out
+    // the invalid speed (65535) is no reading: it is not a speed (the P and the 0 km/h before it hold inside the
+    // window), and it does not keep the window open (it runs out)
+    c.speed(0);
     c.h.statusCarSpeed2({ speedVehicleCentreOfGravity: 65535 });
+    assert.strictEqual(p.moving(), false, 'an invalid speed inside the window: no reading, still the picture');
+    assert.strictEqual(p.speed(), 0, 'and not taken for a speed');
     t += STALE_PARK_MS + 1;
+    c.h.statusCarSpeed2({ speedVehicleCentreOfGravity: 65535 });
     assert.strictEqual(p.moving(), true, 'only invalid speeds since: audio only');
     console.log('parked (park): P only, red light, moved, lost speed, lost selector: OK');
 
@@ -115,12 +133,38 @@ const tick = () => new Promise((r) => setImmediate(r));
     assert.strictEqual(p.moving(), true, 'selection _2 (a gear) by name: audio only');
     c.sel('P');
     assert.strictEqual(p.moving(), false, 'selection P by name, stage P: the picture');
+    // a field that has sent values the app knows, then one it does not: that is no "no opinion", it is against P
+    c.stage(1); c.sel(15);
+    assert.strictEqual(p.moving(), true, 'stage P, the selection gone to a value it does not know (15): audio only');
+    assert.strictEqual(p.state().gear, 'P', '(the stage still says P: the unknown selection is what blocks)');
+    c.sel(3);
+    assert.strictEqual(p.moving(), false, 'the selection known again (P): the picture');
+    c.stage(0);
+    assert.strictEqual(p.moving(), true, 'selection P, the stage gone to a value it does not know (0): audio only');
+    c.stage(undefined);
+    assert.strictEqual(p.moving(), true, 'selection P, the stage with no value at all: audio only');
+    c.stage(1);
+    assert.strictEqual(p.moving(), false, 'the stage known again (P): the picture');
     c.stage(0); c.sel(15);
     assert.strictEqual(p.moving(), true, 'unknown values in both: audio only');
     c.stage('SNA'); c.sel('INITIALISIERUNG');
     assert.strictEqual(p.moving(), true, 'names it does not know: audio only');
     c.stage(undefined);
     assert.strictEqual(p.moving(), true, 'no value: audio only');
+    // a field that never sent a value the app knows (a car that fills only the other one) is no opinion: the other decides
+    t = 70000;
+    c = car(); p = watch(c.ctx, c.log, { park: true, now: () => t }); await tick();
+    c.speed(0); c.sel(15); c.stage(1);
+    assert.strictEqual(p.moving(), false, 'the selection never known (always 15), the stage P: the picture');
+    c.sel(0); c.stage(4);
+    assert.strictEqual(p.moving(), true, 'and the stage D: audio only');
+    // a speed above 0 that arrives after a P (a re-read asked before it, answered late) forgets that P: the safe side
+    c.stage(1);
+    assert.strictEqual(p.moving(), false, 'P at 0 km/h: the picture');
+    c.speed(2);
+    assert.strictEqual(p.moving(), true, 'a late 2 km/h after the P: audio only');
+    c.speed(0);
+    assert.strictEqual(p.moving(), true, 'and that P stays forgotten at 0 km/h, until a new one');
     console.log('parked (park): both selector fields, NP, disagreement, unknown values: OK');
 
     // the selector interface failed to subscribe (the car lacks it): never the picture

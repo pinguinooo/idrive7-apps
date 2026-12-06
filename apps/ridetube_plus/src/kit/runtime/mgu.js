@@ -78,8 +78,18 @@ const log = {};
     };
 });
 
-// crashes otherwise only reach DLT; keep the reason next to the app's log
-process.on('uncaughtException', (e) => { fileLog('FATAL', 'uncaught: ' + (e && e.stack || e)); process.exit(1); });
+// crashes otherwise only reach DLT; keep the reason next to the app's log. While the app is starting a throw ends
+// the process (a half-started app is worse). Once it runs, the throw is logged and the app keeps running, so a
+// handler the app added runs too: an exit here is a crash to MainApp, and three in ~33 s make it wipe every app.
+let started = false, uncaughtN = 0, uncaughtAt = 0;
+process.on('uncaughtException', (e) => {
+    if (!started) { fileLog('FATAL', 'uncaught: ' + (e && e.stack || e)); process.exit(1); }
+    // a throw loop must not push its first cause out of the log (2 x 256 KB): the first 20, then one a minute
+    const now = Date.now();
+    if (++uncaughtN > 20 && now - uncaughtAt < 60000) return;
+    uncaughtAt = now;
+    fileLog('FATAL', 'uncaught (' + uncaughtN + ', still running): ' + (e && e.stack || e));
+});
 process.on('exit', (code) => fileLog(code ? 'FATAL' : 'INFO', 'exit code ' + code + ' rss=' + Math.round(process.memoryUsage().rss / 1048576) + 'MB'));
 
 /* ---------------- settings (persisted in data/settings.json) ---------------- */
@@ -90,7 +100,13 @@ class Settings {
         this.values = {};
         this.listeners = [];
         for (const s of this.schema) this.values[s.key] = s.default;
-        try { Object.assign(this.values, JSON.parse(fs.readFileSync(this.file, 'utf8'))); } catch (e) {}
+        try { Object.assign(this.values, JSON.parse(fs.readFileSync(this.file, 'utf8'))); } catch (e) {
+            // a file that is there and does not parse (cut short by a power loss): kept as .bad and said, not silently the defaults
+            if (fs.existsSync(this.file)) {
+                log.warn('settings: ' + this.file + ' is damaged (' + e.message + '), kept as settings.json.bad: the defaults apply');
+                try { fs.renameSync(this.file, this.file + '.bad'); } catch (e2) { /* read-only */ }
+            }
+        }
         // one-time move of saved settings to the new default theme (M Tricolour); later choices are kept
         const th = this.item('theme');
         if (th && this.values._themeV !== 2) {
@@ -98,7 +114,7 @@ class Settings {
             this.values._themeV = 2;            // (a fresh install has the default: the mark is saved with its first setting)
             if (saved) {
                 this.values.theme = th.default;
-                try { fs.writeFileSync(this.file, JSON.stringify(this.values, null, 1)); } catch (e) { /* read-only */ }
+                try { this._save(); } catch (e) { /* read-only */ }
             }
         }
         // a setting with "reset": n in app.json goes back to its default once when n changes
@@ -108,12 +124,14 @@ class Settings {
             const mark = '_reset_' + it.key;
             if (it.reset && this.values[mark] !== it.reset) { this.values[it.key] = it.default; this.values[mark] = it.reset; changed = true; }
         }
-        if (changed && fs.existsSync(this.file)) try { fs.writeFileSync(this.file, JSON.stringify(this.values, null, 1)); } catch (e) { /* read-only */ }
+        if (changed && fs.existsSync(this.file)) try { this._save(); } catch (e) { /* read-only */ }
     }
+    // the whole file to a .tmp, then renamed over the old one: a write cut short never leaves half a settings.json
+    _save() { fs.writeFileSync(this.file + '.tmp', JSON.stringify(this.values, null, 1)); fs.renameSync(this.file + '.tmp', this.file); }
     get(key) { return this.values[key]; }
     set(key, value) {
         this.values[key] = value;
-        try { fs.writeFileSync(this.file, JSON.stringify(this.values, null, 1)); } catch (e) { log.warn('settings save: ' + e); }
+        try { this._save(); } catch (e) { log.warn('settings save: ' + e); }
         this.listeners.forEach((fn) => { try { fn(key, value); } catch (e) { log.error(e); } });
     }
     onChange(fn) { this.listeners.push(fn); }
@@ -506,7 +524,7 @@ function widgetText(s) {
 
 /* ---------------- run ---------------- */
 async function run(impl) {
-    try { return await runInner(impl); } catch (e) {
+    try { const ctx = await runInner(impl); started = true; return ctx; } catch (e) {
         // log only: no process.exit here. On the car an unexpected exit makes CorruptAppsHandler
         // wipe the app's data, and a second one uninstalls a custom app.
         fileLog('FATAL', 'start failed: ' + (e && e.stack || e));

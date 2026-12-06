@@ -17,6 +17,8 @@
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
+// (Node 8, as the daemon under test: no mkdirSync {recursive})
+const mkdirp = (d) => { if (!fs.existsSync(d)) { mkdirp(path.dirname(d)); fs.mkdirSync(d); } };
 const ctl = process.argv[2];
 const say = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 if (process.argv[3] === 'serve') {
@@ -34,7 +36,7 @@ const id = args[args.length - 2];
 let dir = args[args.length - 1];
 if (args[0] === 'extract') {
     fs.writeFileSync(ctl + '.extract', JSON.stringify({ argv: args, served: served }));
-    setTimeout(() => { fs.mkdirSync(path.dirname(dir), { recursive: true }); fs.writeFileSync(dir, JSON.stringify({ id: id })); say({ ev: 'info', id: id }); }, 150);
+    setTimeout(() => { mkdirp(path.dirname(dir)); fs.writeFileSync(dir, JSON.stringify({ id: id })); say({ ev: 'info', id: id }); }, 150);
     return;
 }
 const mode = () => { try { return fs.readFileSync(ctl, 'utf8').trim(); } catch (e) { return ''; } };
@@ -84,7 +86,7 @@ function update(args) {
     const root = path.join(args[args.indexOf('--cache-dir') + 1], 'pyz');
     if (what.indexOf('new:') === 0) {
         const v = what.slice(4), pyz = path.join(root, v, 'ytdlp.pyz');
-        fs.mkdirSync(path.dirname(pyz), { recursive: true });
+        mkdirp(path.dirname(pyz));
         fs.writeFileSync(pyz, 'zip');
         fs.writeFileSync(path.join(root, 'current.json'), JSON.stringify({ version: v, pyz: pyz, sha256: '00' }));
         return say({ ev: 'ytdlp', state: 'updated', version: v, bundled: '2026.10.26' });
