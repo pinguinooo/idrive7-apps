@@ -302,5 +302,19 @@
   "3. Save the file, then send it to Claude": "3. 保存下载的日志，然后发送给 Claude",
   "The file is kept for {minutes} min": "日志保留 {minutes} 分钟",
   "Downloaded. The file is gone from the car.": "已下载。日志已从车辆中删除。",
-  "Could not collect the logs: {error}": "无法获取日志：{error}"
+  "Could not collect the logs: {error}": "无法获取日志：{error}",
+  "Search music": "搜索音乐",
+  "Songs": "歌曲",
+  "Albums": "专辑",
+  "Artists": "艺人",
+  "Liked songs": "喜欢的歌曲",
+  "Your playlists": "你的播放列表",
+  "Mixes": "合辑",
+  "Top songs": "热门歌曲",
+  "{count} song|{count} songs": "{count} 首歌曲",
+  "Your liked songs and playlists": "你喜欢的歌曲和播放列表",
+  "Your mixes are not offered for this sign-in. Radio from any song still works": "此登录无法提供你的合辑。任何歌曲的电台仍可播放",
+  "No songs found": "未找到歌曲",
+  "Music: the sound plays through the car": "音乐：声音通过车辆播放",
+  "Music needs RideTube service 0.5.82": "音乐需要 RideTube 服务 0.5.82"
 }

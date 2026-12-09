@@ -1,5 +1,5 @@
 'use strict';
-// Modified 2026-11-27 in a local fork of RideTube (Picture while driving, a setting, on by default; YouTube-style look; no-internet note): README.md, This fork.
+// Modified 2026-11-27 in a local fork of RideTube (Picture while driving, a setting, on by default; YouTube-style look; no-internet note; 2026-12-09 Music): README.md, This fork.
 
 // RideTube (apps/jap_ridetube): the control-socket client and the playback state against a fake jap-ridetube-d daemon on a
 // temporary Unix socket; then, when dist/jap_ridetube is built, one results and one player frame through the stubbed
@@ -409,12 +409,14 @@ async function appFrames() {
     let batH = null;
     let rockerH = null, rockerIface = null;
     // the controller's touchpad and touch mode (FrontCCU set), the audio manager's sinks and volume events (CommandControl)
-    const car = { padH: null, sets: [], ev: {}, sinks: [{ sinkID: 1, name: 'Main', volume: 12, muteState: 'MS_UNMUTED' }] };
+    const car = { padH: null, sets: [], ev: {}, sinks: [{ sinkID: 1, name: 'MainSink', volume: 12, muteState: 'MS_UNMUTED' }, { sinkID: 1024, name: 'MediaSink_Front', volume: 0, muteState: 'MS_UNMUTED' }], sinkProps: [{ type: 44, value: 20 }] };
     hu.ctx.signals = {
         watch: async (i, n, h) => { if (h && h.statusCarSpeed2) { speedH = h.statusCarSpeed2; speedH({ speedVehicleCentreOfGravity: 0 }); } if (h && h.statusGearboxDrive) { gearH = h; setGear(1); } if (h && h.statusBattery2) batH = h.statusBattery2; if (h && h.statusSearchSwitch1) { rockerH = h.statusSearchSwitch1; rockerIface = i + '/' + n; } if (h && h.ZBETouchFrontSide) car.padH = h.ZBETouchFrontSide; return {}; },
         proxy: async (i) => ({ i }),
         set: async (p, f, v) => { car.sets.push(p.i + '.' + f + '=' + v.controlTouchActiveFrontSide); },
-        call: async (p, m) => (m === 'getListMainSinks' ? { listMainSinks: car.sinks, amError: 'E_OK' } : Promise.reject(new Error('no ' + m))),
+        call: async (p, m) => (m === 'getListMainSinks' ? { listMainSinks: car.sinks, amError: 'E_OK' }
+            : m === 'getListMainSinkSoundProperties' ? { listSoundProperties: car.sinkProps, amError: 'E_OK' }
+            : Promise.reject(new Error('no ' + m))),
         on: async (p, name, fn) => { car.ev[name] = fn; },
     };
     hu.ctx.scroll = (dy) => disp.scrollPage(dy);
@@ -451,8 +453,8 @@ async function appFrames() {
     // recent search -> results with a 320x180 thumb
     hu.handlers.BTN_S1();
     await until(() => d.cmds('search').length, 2000, 'search');
-    assert.deepStrictEqual(d.cmds('search')[0], { cmd: 'search', q: 'Music' }, 'first suggestion');
-    d.send({ ev: 'results', q: 'Music', items: [{ id: 'aaa', title: 'Song', channel: 'Band', duration_s: 200, meta: ['5 views'] }] });
+    assert.deepStrictEqual(d.cmds('search')[0], { cmd: 'search', q: 'News' }, 'first suggestion (Music is its own menu entry)');
+    d.send({ ev: 'results', q: 'News', items: [{ id: 'aaa', title: 'Song', channel: 'Band', duration_s: 200, meta: ['5 views'] }] });
     await sleep(100);
     await hu.loopFn();
     await until(() => d.cmds('thumb').some((x) => x.id === 'aaa'), 2000, 'results thumb asked');
@@ -515,6 +517,18 @@ async function appFrames() {
         {   // Repeat sits between Close and -10 s, apart from both
             const r = (k) => disp.pageTargets.find((t) => t.key === k), apart = (a, b) => a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
             assert.ok(apart(r('ov:repeat'), r('ov:close')) && apart(r('ov:repeat'), r('ov:rw')), 'Repeat clear of Close and -10 s');
+        }
+        // Added 2026-12-09 in a local fork of RideTube (upstream 578589b, the kit's display.js part): one finger on the
+        // controller's touchpad over the full-screen video: the pointer drawn over it (the player has no kit header to carry it)
+        {   assert.ok(car.padH, 'the touchpad watched');
+            let dots = 0; const od = disp._drawPtr;
+            disp._drawPtr = function (c) { if (this.ptrShown()) dots++; return od.call(this, c); };
+            disp.ptr = null;
+            for (let k = 0; k <= 10; k++) { car.padH({ statusSystemModeFrontSide: 3, touchCoordinatesX1FrontSide: 200 + k * 10, touchCoordinatesY1FrontSide: 200, touchCoordinatesZ1FrontSide: 0 }); await sleep(20); }
+            car.padH({ statusSystemModeFrontSide: 3 }); await sleep(100); await hu.loopFn();
+            disp._drawPtr = od;
+            assert.ok(disp.ptrShown() && dots > 0 && disp.app && disp.app.bare, 'one finger over the full-screen video: the pointer drawn over it (' + dots + ')');
+            disp.ptr = null;
         }
         // Quality: auto -> 720 (the setting too); zoom: whole picture (default, 0.3.6) -> fill
         disp.pageTargets.find((t) => t.key === 'ov:q').run();
@@ -1317,6 +1331,7 @@ async function appFrames() {
     if (own) await wp12Frames({ hu, d, disp, car, speed: setSpeed });
     if (own) await offlineFrames({ hu, d, disp, drawn, texts });
     if (own) await uplinkFrames({ hu, d, drawn, texts, file: uplinkFile });
+    if (own) await musicFrames({ hu, d, disp, drawn, texts, wp5, speed: setSpeed, gear: setGear, rock: (v) => rockerH({ operationPushButtonAudioAutomaticTuningSteeringWheel: v }), file });
     if (own) await readAloudFrames({ hu, d, disp, drawn, texts, speed: setSpeed });   // (last: its notes stay 4 s)
     Recorder.prototype.text = ot; Recorder.prototype.fillRect = of;
     d.server.close();
@@ -1925,7 +1940,7 @@ async function wp7Frames(x) {
     const english = () => texts.filter((t) => t.split(/[^A-Za-z]+/).some((w) => words.has(w.toLowerCase())));
     const page = async (what, open) => { await open(); await sleep(300); await drawn(); seen.push(what + ': ' + texts.join(' | ')); assert.deepStrictEqual(english(), [], what + ' in Russian: ' + texts.join(' | ')); };
     hu.ui.text = ot;
-    assert.deepStrictEqual([hmi.BTN_S1, hmi.BTN_S3, hmi.BTN_PLAY, hmi.BTN_ACCOUNT, hmi.MAIN_INFO], ['News', 'Музыка', 'Смотреть', 'Выйти', 'Найдите видео или выберите недавний запрос ниже'],
+    assert.deepStrictEqual([hmi.BTN_S1, hmi.BTN_S3, hmi.BTN_PLAY, hmi.BTN_ACCOUNT, hmi.MAIN_INFO], ['News', 'Новости', 'Смотреть', 'Выйти', 'Найдите видео или выберите недавний запрос ниже'],
         'the HMI menu\'s own texts again in Russian (the recent searches as typed, then the suggestions): ' + JSON.stringify(hmi));
     await page('home', async () => hu.handlers.BTN_HOME());
     assert.ok(texts.indexOf('Главная') >= 0 && texts.indexOf('Смотреть позже') >= 0 && texts.indexOf('Подписки') >= 0, 'the chips in Russian, their full names (the fork\'s header has the room): ' + texts.join('|'));
@@ -2166,7 +2181,7 @@ async function spellerUnit() {
     console.log('ok   speller: the text typed; the rule asked again right before the keyboard opens; a hung HMI step ends in an error, in time');
 }
 
-Promise.resolve().then(zhGlyphs).then(pictureSetting).then(clientAndModel).then(helloCaps).then(wp5Model).then(wp10Unit).then(spellerUnit).then(appFrames).then(savedSettings).then(logsModel).then(channelSearch).then(extrasModel).then(() => {
+Promise.resolve().then(zhGlyphs).then(pictureSetting).then(clientAndModel).then(helloCaps).then(wp5Model).then(wp10Unit).then(spellerUnit).then(musicModel).then(appFrames).then(savedSettings).then(logsModel).then(channelSearch).then(extrasModel).then(() => {
     ended = true;
     if (skipped) console.log('SKIPPED ' + skipped + ' app test groups: the app\'s own picture, typing and settings tests did NOT run (no dist/jap_ridetube)');
     process.exit(0);
@@ -2239,6 +2254,8 @@ async function wp10Frames(x) {
     const opened = [], oo = hu.ui.open, hmi = {}, ot = hu.ui.text;
     hu.ui.open = function (n) { opened.push(n); return oo.apply(this, arguments); };
     hu.ui.text = function (n, t) { hmi[n] = t; return ot.apply(this, arguments); };
+    const vis = {}, ov = hu.ui.visible;   // (the HMI menu's slots shown or hidden)
+    hu.ui.visible = function (n, on) { vis[n] = on; return ov.apply(this, arguments); };
     speed(0);
     d.send({ ev: 'state', state: 'idle' });
     hu.handlers.BTN_HOME(); await drawn();
@@ -2252,7 +2269,15 @@ async function wp10Frames(x) {
     tgt('r:0:::clear').run();
     await drawn();
     assert.deepStrictEqual(keys().filter((k) => /^r:0:/.test(k)), ['r:0:::type', 'r:0:::menu'], 'cleared: ' + keys());
-    assert.deepStrictEqual([hu.ctx.settings.get('recent'), hmi.BTN_S1, hmi.BTN_S6], [[], 'Music', 'Trailers'], 'saved empty; the menu: the suggestions');
+    assert.deepStrictEqual([hu.ctx.settings.get('recent'), hmi.BTN_S1, hmi.BTN_S5], [[], 'News', 'Trailers'], 'saved empty; the menu: the suggestions');
+    // Music once in the car menu (its own entry, BTN_MUSIC): five suggestions, none of them Music, the sixth slot hidden
+    // and pressing it sends nothing
+    { const S = ['BTN_S1', 'BTN_S2', 'BTN_S3', 'BTN_S4', 'BTN_S5', 'BTN_S6'];
+      assert.deepStrictEqual(S.map((b) => hmi[b]), ['News', 'Cars', 'Podcasts', 'Comedy', 'Trailers', undefined], 'the suggestions: ' + JSON.stringify(hmi));
+      assert.deepStrictEqual(S.map((b) => vis[b]), [true, true, true, true, true, false], 'S6 hidden: ' + JSON.stringify(vis));
+      const nS6 = d.cmds('search').length;
+      hu.handlers.BTN_S6(); await sleep(50);
+      assert.strictEqual(d.cmds('search').length, nS6, 'the hidden slot pressed: no search'); }
     // typed while parked: searched, saved first, the results under the row; the controller (in use) onto the first
     disp.onPageFocus('r:0:::type');
     typed = 'kittens';
@@ -2280,6 +2305,7 @@ async function wp10Frames(x) {
     typed = 'dogs'; hu.handlers.BTN_SEARCH(); await until(() => d.cmds('search').slice(-1)[0].q === 'dogs', 2000, 'dogs');
     typed = 'birds'; hu.handlers.BTN_SEARCH(); await until(() => d.cmds('search').slice(-1)[0].q === 'birds', 2000, 'birds');
     assert.deepStrictEqual(hu.ctx.settings.get('recent').slice(0, 3), ['birds', 'dogs', 'kittens'], 'newest first');
+    assert.deepStrictEqual([hmi.BTN_S1, hmi.BTN_S6, vis.BTN_S6], ['birds', 'Podcasts', true], 'three recent and three suggestions: all six shown');
     await drawn();
     d.send({ ev: 'error', msg: 'search offline' });
     await sleep(100); await drawn();
@@ -2371,7 +2397,7 @@ async function wp10Frames(x) {
     await sleep(50);
     assert.strictEqual(opened.slice(-1)[0], 'MAIN', 'Menu opens the HMI menu');
     speed(0);
-    hu.ui.open = oo; hu.ui.text = ot;
+    hu.ui.open = oo; hu.ui.text = ot; hu.ui.visible = ov;
     console.log('ok   WP10 search page: from the rail, Clear, typed parked (saved, results, the controller on the first), cancelled, error, nothing found; Typing while driving on: the keyboard driving and at a red light; off: no keyboard driving, in D or with a lost signal (page and menu), the keyboard in P; Menu');
 }
 
@@ -2776,24 +2802,43 @@ async function wp12Frames(x) {
       assert.ok(disp.ptrShown(), 'the pointer back');
       await turn(1);
       assert.ok(!disp.ptrShown(), 'a turn of the knob: the pointer goes'); }
-    // the volume (the audio manager's events): a pill with the level and up / down, 2 s
-    { await until(() => car.ev.volumeChanged, 2000, 'volumeChanged subscribed');
+    // the volume (the audio manager's events): MainSink only, 0..100 visual volume (MSP 44 / NT 91 / NT 1), raw fallback, 2 s
+    { await until(() => car.ev.volumeChanged && car.ev.mainSinkSoundPropertyChanged && car.ev.sinkNotification, 2000, 'volume events subscribed');
       const pill = () => { car.drawn.length = 0; return settle().then(() => sleep(300)).then(settle).then(() => car.drawn.slice()); };
+      car.ev.volumeChanged({ sinkID: 1024, volume: 33 });
+      assert.ok((await pill()).indexOf('33') < 0, 'non-MainSink volume ignored');
+      // startup MSP 44 seed (20) must not suppress raw volumeChanged before a visual event arrives
       car.ev.volumeChanged({ sinkID: 1, volume: 13 });
-      assert.ok((await pill()).indexOf('13') >= 0, 'volume up: the pill shows 13');
+      assert.ok((await pill()).indexOf('13') >= 0, 'raw fallback volume up still works when only seeded at startup');
+      car.ev.sinkMuteStateChanged({ sinkID: 1, muteState: 'MS_MUTED' });
+      assert.ok((await pill()).indexOf('-') >= 0, 'mute works in raw fallback mode');
+      car.ev.sinkMuteStateChanged({ sinkID: 1, muteState: 'MS_UNMUTED' });
+      assert.ok((await pill()).indexOf('13') >= 0, 'unmute in raw fallback shows raw level, not stale visual seed');
+      car.ev.sinkNotification({ sinkID: 1, notification: { type: 1, value: 25 } });
+      assert.ok((await pill()).indexOf('25') >= 0, 'visual volume (NT 1): the pill shows 25');
+      car.ev.sinkNotification({ sinkID: 1, notification: { type: 91, value: 100 } });
+      car.ev.mainSinkSoundPropertyChanged({ sinkID: 1, soundProperty: { type: 44, value: 100 } });
+      car.ev.volumeChanged({ sinkID: 1, volume: 60 });
+      const at100 = await pill();
+      assert.ok(at100.indexOf('100') >= 0 && at100.indexOf('60') < 0, 'visual 100 kept; raw volumeChanged suppressed once visual event seen');
       if (process.env.PILL_PNG) {   // a look at it: the page's last frame, drawn in software (the car draws the same words)
         const { Canvas } = require(path.join(hu.kitDir, 'canvas')), { play } = require(path.join(hu.kitDir, 'record'));
-        const r = disp.frame || null, rec = hu.lastCv || null;
+        const rec = hu.lastCv || null;
         const L = disp.layers ? Object.values(disp.layers).find((l) => l && l.frame) : null;
         const src = rec || (L && L.frame);
         if (src) { const c = new Canvas(src.w || 1600, src.h || 520); play(src.words(), c); fs.writeFileSync(process.env.PILL_PNG, c.png()); }
         else console.log('PILL_PNG: no frame', Object.keys(disp).filter((k) => /frame|layer|last/i.test(k)).join(','));
       }
-      car.ev.volumeChanged({ sinkID: 1, volume: 11 });
-      assert.ok((await pill()).indexOf('11') >= 0, 'volume down: the pill shows 11');
+      car.ev.sinkNotification({ sinkID: 1, notification: { type: 91, value: 32767 } });
+      car.ev.mainSinkSoundPropertyChanged({ sinkID: 1, soundProperty: { type: 44, value: -99 } });
+      car.ev.mainSinkSoundPropertyChanged({ sinkID: 1, soundProperty: { type: 44, value: 42 } });
+      const at42 = await pill();
+      assert.ok(at42.indexOf('42') >= 0 && at42.indexOf('32767') < 0 && at42.indexOf('-99') < 0, 'visual down to 42; invalid sentinels ignored');
+      car.ev.sinkMuteStateChanged({ sinkID: 1024, muteState: 'MS_MUTED' });
+      assert.ok((await pill()).indexOf('42') >= 0, 'non-MainSink mute ignored');
       car.ev.sinkMuteStateChanged({ sinkID: 1, muteState: 'MS_MUTED' });
       const m = await pill();
-      assert.ok(m.indexOf('-') >= 0 && m.indexOf('11') < 0, 'muted: no level');
+      assert.ok(m.indexOf('-') >= 0 && m.indexOf('42') < 0, 'muted: no level');
       await sleep(2100);
       assert.ok((await pill()).indexOf('-') < 0, 'gone 2 s later');
       speed(0); await settle(); }                       // (the speed read again: an old one counts as moving)
@@ -2877,4 +2922,356 @@ async function wp12Frames(x) {
     kept('logs left');
     // (the clock warning shows once a session: its controller checks are in the wrong-clock block above)
     console.log('ok   WP12 controller: every target of Home, Subs, a channel, Later, Playlists, a playlist, History, Search, health, logs, the watch page, Full screen and podcast mode reached by turning; focus kept on every page change; pushed left goes back');
+}
+
+// ======== Music (this fork, cap music; apps/jap_ridetube/music.js, yt.js Model.music*): the model on its own
+function musicModel() {
+    const sent = [];
+    const m = new Model((o) => { sent.push(o); return true; });
+    m.setConnected(true);
+    sent.length = 0;
+    // no cap: nothing asked
+    assert.deepStrictEqual([m.musicSearch('abc'), m.openMusic('album', 'MPREb_abcdef'), m.loadRadio('abcdefghijk'), sent.length], [false, false, false, 0], 'no music cap: nothing sent');
+    m.onMsg({ ev: 'hello', caps: ['music'] });
+    sent.length = 0;
+    // ids the service would refuse never go out: a path, a slash, too long, the wrong prefix, an empty search
+    ['../x', 'MPREb_ab/cd', 'MPREb_' + 'a'.repeat(80), 'PLabcdefgh', 'UCabc'].forEach((id) => assert.ok(!m.openMusic('album', id), 'album ' + id));
+    ['UC' + 'a'.repeat(21), 'UC' + 'a'.repeat(23), 'MPREb_abcdef'].forEach((id) => assert.ok(!m.openMusic('artist', id), 'artist ' + id));
+    assert.ok(!m.openMusic('queue', 'PLnotamix') && !m.openMusic('feed', 'RDTMAKabc') && !m.musicSearch('   ') && !m.loadRadio('../../etc'), 'bad op, mix id, query, song id');
+    assert.strictEqual(sent.length, 0, 'none of them sent');
+    // a search: at most 200 characters; a late answer for another search dropped; the songs marked music, " - Topic" gone
+    assert.ok(m.musicSearch('  ' + 'q'.repeat(250) + ' '));
+    assert.strictEqual(sent[0].q.length, 200, 'the query cut to 200');
+    m.musicSearch('Daft Punk');
+    m.onMsg({ ev: 'music', op: 'search', q: 'Other', songs: [{ id: 'LATESONG001', title: 'x' }] });
+    assert.ok(m.music.searching && !m.music.songs.length, 'another search\'s late answer: dropped');
+    m.onMsg({ ev: 'music', op: 'search', q: 'Daft Punk', songs: [{ id: 'ep76vmKxtfI', title: 'Fresh', channel: 'Daft Punk - Topic', duration_s: 245, meta: ['Homework'] }, { id: 'bad', title: 'no id' }],
+        albums: [{ id: 'MPREb_K8qWMWVqXGi', title: 'Homework', sub: 'Album' }, { id: 'MPREb_../x', title: 'bad' }], artists: [{ id: 'UCRr1xG_2WIDs18a6cIiCxeA', title: 'Daft Punk' }, { id: 'UCshort', title: 'bad' }] });
+    assert.deepStrictEqual(m.music.songs, [{ id: 'ep76vmKxtfI', title: 'Fresh', channel: 'Daft Punk', duration_s: 245, meta: ['Homework'], music: true }], 'the song, " - Topic" gone');
+    assert.deepStrictEqual([m.music.albums.map((a) => a.id), m.music.artists.map((a) => a.id), m.music.searching], [['MPREb_K8qWMWVqXGi'], ['UCRr1xG_2WIDs18a6cIiCxeA'], false]);
+    assert.ok(m.wantThumb('ep76vmKxtfI'), 'a song\'s picture can be asked');
+    // a list page: another album's late answer dropped; the error kept
+    sent.length = 0;
+    assert.ok(m.openMusic('album', 'MPREb_K8qWMWVqXGi', 'Homework'));
+    assert.deepStrictEqual(sent, [{ cmd: 'music', op: 'album', id: 'MPREb_K8qWMWVqXGi' }]);
+    m.onMsg({ ev: 'music', op: 'album', id: 'MPREb_otheralbum', items: [{ id: 'aaaaaaaaaaa' }] });
+    assert.ok(m.music.list.loading && !m.music.list.items.length, 'another album\'s answer: dropped');
+    m.onMsg({ ev: 'music', op: 'album', id: 'MPREb_K8qWMWVqXGi', title: 'Homework', sub: 'Album • Daft Punk', items: [{ id: 'IluRBvnYMoY', title: 'Da Funk', duration_s: 276 }] });
+    assert.deepStrictEqual([m.music.list.loading, m.music.list.sub, m.music.list.items[0].music], [false, 'Album • Daft Punk', true]);
+    // the radio after a song: asked once; its answer told to main.js (onRelated); an error is no items
+    sent.length = 0;
+    const told = [];
+    m.onRelated = (r) => told.push(r.items.length);
+    assert.ok(m.loadRadio('IluRBvnYMoY') && !m.loadRadio('IluRBvnYMoY'), 'asked once');
+    assert.deepStrictEqual(sent, [{ cmd: 'music', op: 'queue', id: 'RDAMVMIluRBvnYMoY', video: 'IluRBvnYMoY' }]);
+    m.onMsg({ ev: 'music', op: 'queue', id: 'RDAMVMIluRBvnYMoY', items: [{ id: 'IluRBvnYMoY' }, { id: 'bbbbbbbbbbb', title: 'B' }] });
+    assert.deepStrictEqual([told, m.music.radio.items.map((r) => r.id)], [[2], ['IluRBvnYMoY', 'bbbbbbbbbbb']]);
+    // no answer: an error, and a next waiting for it is told (none comes)
+    m.loadRadio('ccccccccccc');
+    m.checkFeeds(Date.now() + 20000, 15000);
+    assert.deepStrictEqual([m.music.radio.loading, m.music.radio.error, told.length], [false, 'No answer from the RideTube service', 2], 'a radio with no answer: told');
+    // the mixes: signed in only; kept 10 min; refused for this sign-in: said so
+    sent.length = 0;
+    assert.ok(!m.loadMixes(), 'signed out: no mixes asked');
+    m.onMsg({ ev: 'auth', state: 'signed_in' });
+    assert.ok(m.loadMixes() && !m.loadMixes(), 'asked once at a time');
+    m.onMsg({ ev: 'music', op: 'mixes', error: 'not offered' });
+    assert.strictEqual(m.music.mixes.error, 'not offered');
+    assert.ok(m.loadMixes(), 'after an error: asked again');
+    m.onMsg({ ev: 'music', op: 'mixes', items: [{ id: 'RDTMAKmix0001', title: 'My Supermix', sub: 'Mix' }, { id: 'PLnot', title: 'x' }] });
+    assert.deepStrictEqual([m.music.mixes.items.map((x) => x.id), m.loadMixes()], [['RDTMAKmix0001'], false], 'kept: not asked again within 10 min');
+    m.onMsg({ ev: 'auth', state: 'signed_out' });
+    assert.strictEqual(m.music.mixes, null, 'signed out: the mixes gone');
+    // audio: a song played with audio, the service's state says it (an app restart included); a video clears it
+    m.play('IluRBvnYMoY', '1600x520', true, null, { audio: true });
+    assert.strictEqual(m.audio, true);
+    m.onMsg({ ev: 'state', state: 'playing', id: 'zzzzzzzzzzz', title: 'A video' });
+    assert.strictEqual(m.audio, false, 'a state without audio: a video');
+    m.onMsg({ ev: 'state', state: 'playing', id: 'IluRBvnYMoY', audio: true });
+    assert.strictEqual(m.audio, true, 'the service says a song plays (after an app restart too)');
+    m.play('IluRBvnYMoY', '1600x520', true, null, { audio: true });
+    m.onMsg({ ev: 'state', state: 'playing', id: 'IluRBvnYMoY', audio: true }); m.onMsg({ ev: 'time', elapsed: 72000, total: 276000 });
+    assert.strictEqual(m.resumedNow(Date.now()), null, 'a song is never "Resumed at" (the service starts it at 0)');
+    m.play('zzzzzzzzzzz', '1600x520', true, null, { quality: 'auto' });
+    assert.strictEqual(m.audio, false, 'a video played: no audio flag');
+    // every new string in every catalog (the Chinese ones in its atlas: zhGlyphs)
+    const KEYS = ['Music', 'Search music', 'Songs', 'Albums', 'Artists', 'Liked songs', 'Your playlists', 'Mixes', 'Top songs', '{count} song|{count} songs',
+        'Your liked songs and playlists', 'Your mixes are not offered for this sign-in. Radio from any song still works', 'No songs found',
+        'Music: the sound plays through the car', 'Music needs RideTube service 0.5.82'];
+    fs.readdirSync(path.join(__dirname, '..', 'runtime', 'locales')).forEach((f) => {
+        const cat = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'runtime', 'locales', f), 'utf8'));
+        KEYS.forEach((k) => assert.ok(cat[k], f + ': ' + k));
+        if (f === 'ru.json') assert.strictEqual(cat['{count} song|{count} songs'].split('|').length, 3, 'Russian: three plural forms');
+    });
+    console.log('ok   Music model: no cap nothing sent; bad ids and queries never sent; late answers dropped; songs marked, " - Topic" gone; radio asked once and told; mixes kept 10 min, refused said; audio from play and state; every string in every catalog');
+}
+
+// ======== Music in the app (built): the chip and menu entry by cap, the page, Search music under Typing while driving, a
+// song plays the sound only (no video, the gate off) in podcast mode titled Music, its list then the radio on by itself
+// (hidden too: the hold never drops), Repeat, failures, the steering wheel and the on-screen previous / next
+async function musicFrames(x) {
+    const { hu, d, disp, drawn, texts, wp5, speed, gear, rock, file } = x;
+    const tgt = (k) => disp.pageTargets.find((t) => (k instanceof RegExp ? k.test(t.key) : t.key === k));
+    const keys = () => disp.pageTargets.map((t) => t.key);
+    const sees = async (fn, what) => assert.ok(await until(fn, 2000, what).then(() => true, () => false), what);
+    const lastPlay = () => d.cmds('play').slice(-1)[0] || {}, nPlay = () => d.cmds('play').length;
+    const music = (op) => d.cmds('music').filter((m) => !op || m.op === op);
+    const on = async (id, ms) => { d.send({ ev: 'state', state: 'playing', id, audio: true }); d.send({ ev: 'time', elapsed: ms || 1000, total: 200000 }); await sleep(60); await drawn(); };
+    const wheel = async (b) => { rock(b === 'next' ? 2 : 1); rock(0); await sleep(80); await hu.loopFn(); };
+    const S = (id, title, album) => ({ id, title, channel: 'Demo Artist - Topic', duration_s: 200, meta: album ? [album] : [] });
+    const SONGS = [S('MSONG000001', 'First song', 'Demo Album'), S('MSONG000002', 'Second song'), S('MSONG000003', 'Third song'), S('MSONG000004', 'Fourth song')];
+    const ART = 'UC' + 'demoartist'.padEnd(22, 'x');
+    const CAPS = ['related', 'hist', 'health', 'remote', 'ytdlp', 'download', 'proxy', 'loop'];
+    const vis = [], v = hu.ui.visible;
+    hu.ui.visible = function (n, o) { if (n === 'BTN_MUSIC') vis.push(o); return v.apply(hu.ui, arguments); };
+    const holds = [], bg = hu.ctx.background;
+    hu.ctx.background = (n, o) => { if (n === 'playing') holds.push(o); return bg && bg(n, o); };
+    // the HMI's speller, faked (as wp10Frames): answers `typed`
+    let typed = null;
+    const fakeApp = { getUseCaseFactory: () => Promise.resolve({ create: () => {
+        let cb = null;
+        return Promise.resolve({ token: 1, proxy: {
+            init: async () => {}, waitUntilAvailable: async () => {}, interactionState: { getValue: async () => 'READY' },
+            notify: { subscribe: async (fn) => { cb = fn; return 1; }, unsubscribe: async () => {} },
+            start: async () => { setTimeout(() => cb(typed === null ? { interactionState: 'ABORTED' } : { interactionParameters: new Map([[102, typed], [105, true]]) }), 10); },
+        } });
+    } }) };
+    Object.defineProperty(hu.ctx, 'app', { configurable: true, get() { wp5.spells++; return fakeApp; } });
+    speed(0);
+    ['picture_driving', 'typing_driving'].forEach((k) => hu.ctx.settings.set(k, true));
+    ['read_aloud', 'repeat'].forEach((k) => hu.ctx.settings.set(k, false));
+    d.send({ ev: 'state', state: 'idle' });
+    await hu.ui.open('VIEW');
+    // an older service: no Music chip, the menu entry hidden and doing nothing
+    d.send({ ev: 'hello', service: '0.5.81', caps: CAPS });
+    d.send({ ev: 'auth', state: 'signed_in' });
+    await sleep(100);
+    hu.handlers.BTN_HOME(); await sleep(50); await drawn();
+    hu.handlers.BTN_MUSIC(); await sleep(50); await drawn();
+    assert.ok(!tgt('rail:music') && !tgt('m:0:::msearch') && vis.filter(Boolean).length === 0, 'no cap: no chip, the entry hidden and dead: ' + keys());
+    // 0.5.82: the chip after Home and the entry; the page asks the playlists and the mixes
+    d.send({ ev: 'hello', service: '0.5.82', caps: CAPS.concat('music') });
+    await sleep(100); await drawn();
+    assert.ok(tgt('rail:music') && vis.slice(-1)[0] === true, 'the chip and the entry: ' + keys());
+    const rail = keys().filter((k) => /^rail:/.test(k));
+    assert.strictEqual(rail[rail.indexOf('rail:home') + 1], 'rail:music', 'Music right after Home: ' + rail);
+    const pl0 = d.cmds('playlists').length;
+    hu.handlers.BTN_MUSIC(); await sleep(50);
+    await sees(() => music('mixes').length === 1 && d.cmds('playlists').length > pl0, 'the page asks the mixes and the playlists');
+    d.send({ ev: 'playlists', items: [{ id: 'PLmusicdemo01', title: 'Road songs', count: 12, thumb: 'MSONG000001' }] });
+    d.send({ ev: 'music', op: 'mixes', items: [{ id: 'RDTMAKdemomix01', title: 'My Supermix', sub: 'Mix' }, { id: 'bad/id', title: 'Bad' }] });
+    await sleep(100); await drawn();
+    ['Music', 'Search music', 'Opens the keyboard', 'Liked songs', 'Your playlists', 'Road songs'].forEach((s) => assert.ok(texts.indexOf(s) >= 0, s + ': ' + texts.join('|')));
+    hu.ctx.scroll(2000); await drawn();                  // (the page scrolled down: the Mixes row)
+    ['Mixes', 'My Supermix'].forEach((s) => assert.ok(texts.indexOf(s) >= 0, s + ': ' + texts.join('|')));
+    hu.ctx.scroll(-4000); await drawn();
+    assert.ok(tgt('m:0:::msearch') && tgt('m:0:::liked') && tgt('m:1:PLmusicdemo01') && tgt('m:2:RDTMAKdemomix01') && !keys().some((k) => /bad/.test(k)), 'the page: ' + keys());
+    // Search music, Typing while driving off and moving: no keyboard, the note; parked: the keyboard, the search
+    hu.ctx.settings.set('typing_driving', false); speed(30 * 64); gear(4); await sleep(100); await drawn();
+    let sp = wp5.spells;
+    tgt('m:0:::msearch').run(); await sleep(50); await drawn();
+    assert.strictEqual(wp5.spells, sp, 'Typing while driving off, moving: no keyboard');
+    assert.ok(texts.filter((s) => s === 'Typing works only in P (Park)').length >= 2 && !music('search').length, 'the tile and the note say why, nothing searched: ' + texts.join('|'));
+    speed(0); await sleep(50);
+    typed = 'Demo Artist';
+    disp.onPageFocus('m:0:::msearch');                   // (the controller on the tile, as on the car)
+    tgt('m:0:::msearch').run();
+    await sees(() => music('search').length === 1, 'parked: the search sent');
+    assert.ok(wp5.spells > sp, 'parked: the keyboard');
+    assert.deepStrictEqual(music('search')[0], { cmd: 'music', op: 'search', q: 'Demo Artist' });
+    hu.ctx.settings.set('typing_driving', true);
+    // a late answer for another search: ignored; the answer: Songs, Albums (discs), Artists (initials), the songs in view
+    d.send({ ev: 'music', op: 'search', q: 'Other', songs: [S('LATESONG001', 'Late')] });
+    await sleep(80); await drawn();
+    assert.ok(texts.indexOf('Searching "Demo Artist"...') >= 0 && !tgt(/:LATESONG001$/), 'another search\'s answer ignored: ' + texts.join('|'));
+    d.send({ ev: 'music', op: 'search', q: 'Demo Artist', songs: SONGS, albums: [{ id: 'MPREb_demoalbum01', title: 'Demo Album', sub: 'Album • Demo Artist' }], artists: [{ id: ART, title: 'Demo Artist', sub: 'Artist' }] });
+    await sleep(100); await drawn(); await sleep(30); await drawn();
+    ['Songs', '“Demo Artist”', 'Albums', 'Demo Artist · Demo Album'].forEach((s) => assert.ok(texts.indexOf(s) >= 0, s + ': ' + texts.join('|')));
+    assert.ok(tgt('m:1:MSONG000001') && tgt('m:2:MPREb_demoalbum01') && tgt('m:3:' + ART), 'the rows: ' + keys());
+    assert.ok(tgt('m:1:MSONG000001').y < 300 && tgt('m:0:::msearch').y < tgt('m:1:MSONG000001').y - 300, 'answered: the songs scrolled up under the bar, the first row above them: ' + [tgt('m:1:MSONG000001').y, tgt('m:0:::msearch').y]);
+    // a song pressed: played with audio:true; the player is podcast mode titled Music (no picture, no reason line), its album
+    fs.writeFileSync(process.env.MGU_YT_VIDEO, '');
+    tgt('m:1:MSONG000001').run();
+    await sees(() => lastPlay().id === 'MSONG000001', 'a song pressed plays');
+    assert.strictEqual(lastPlay().audio, true, 'a song: the sound only (audio:true)');
+    await on('MSONG000001');
+    await sleep(300); await drawn();
+    await lastIs(d, { cmd: 'video', on: false }, 'parked, Picture while driving on: the gate still says video off for a song');
+    assert.strictEqual(scan(fs.readFileSync(file)).vrect, null, 'no video drawn for a song');
+    ['Music', 'First song', 'Demo Artist', 'Demo Album'].forEach((s) => assert.ok(texts.indexOf(s) >= 0, 'the Music view: ' + s + ': ' + texts.join('|')));
+    assert.ok(texts.indexOf('The picture comes back in P (Park)') < 0 && texts.indexOf('Audio only · not in Park') < 0 && tgt('ov:ff') && !tgt('ov:full'), 'no picture line, no watch page: ' + keys());
+    // a title on two lines: the album only where it clears the second line; a one-line title: the album again
+    const RP = require(path.join(hu.kitDir, 'record')).Recorder.prototype, rt0 = RP.text, tw0 = RP.textWidth, at = [];
+    RP.text = function (s, x0, y0, size) { at.push({ s: String(s), y: y0, size }); return rt0.apply(this, arguments); };
+    const LONG = 'Dreamlike Evening Drive Through the Coastal Highlands (Extended Orchestral Remix 2024)';
+    const titled = async (title) => { d.send({ ev: 'state', state: 'playing', id: 'MSONG000001', title, audio: true }); await sleep(60); at.length = 0; await drawn(); };
+    await titled(LONG);
+    const tl = at.filter((t) => t.size === 44 && t.s.length > 3 && LONG.indexOf(t.s.replace(/…$/, '')) >= 0), al = at.filter((t) => t.s === 'Demo Album');
+    assert.ok(tl.length === 2 && (!al.length || al[0].y >= tl[1].y + 40), 'a two-line title: the album clear of its second line: ' + JSON.stringify(tl.concat(al)));
+    await titled('First song');
+    assert.ok(at.some((t) => t.s === 'Demo Album'), 'a one-line title: the album: ' + texts.join('|'));
+    RP.text = rt0;
+    // fit: a text fitted to the box sized from its own width keeps all of it, though (w + 50) - 50 lost a float fraction
+    const UP = 'Up next  ·  Second song';
+    RP.textWidth = function (s) { return String(s) === UP ? 100.013607 : tw0.apply(this, arguments); };
+    await titled('First song');                           // (a state: drawn again)
+    RP.textWidth = tw0;
+    assert.ok(texts.indexOf(UP) >= 0, 'Up next not cut: ' + texts.filter((s) => /^Up next/.test(s)).join('|'));
+    hu.ctx.settings.set('picture_driving', false); speed(50 * 64); await sleep(300); await drawn();
+    assert.ok(texts.indexOf('Music') >= 0 && texts.indexOf('The picture comes back in P (Park)') < 0 && texts.indexOf('No gear signal from the car yet') < 0, 'driving, the setting off: the same view: ' + texts.join('|'));
+    hu.ctx.settings.set('picture_driving', true); speed(0); await sleep(100);
+    // on-screen next: the next song, no seek; the steering wheel: next, then previous within 3 s
+    const seeks = d.cmds('seek').length;
+    tgt('ov:ff').run();
+    await sees(() => lastPlay().id === 'MSONG000002', 'the big next: the next song');
+    assert.deepStrictEqual([d.cmds('seek').length, lastPlay().audio], [seeks, true], 'no seek, a song');
+    await on('MSONG000002');
+    await wheel('next');
+    await sees(() => lastPlay().id === 'MSONG000003', 'the wheel\'s next: the next song');
+    await on('MSONG000003', 1500);
+    await wheel('prev');
+    await sees(() => lastPlay().id === 'MSONG000002', 'the wheel\'s previous within 3 s: the song before');
+    assert.strictEqual(lastPlay().audio, true, 'back to a song: the sound only');
+    // ended with the app hidden: the next one at once, the hold never dropped between them
+    await on('MSONG000002');
+    const iv = hu.ui.isVisible;
+    hu.ui.isVisible = () => false; await sleep(50);   // (the app hidden: the HMI's Home)
+    holds.length = 0;
+    d.send({ ev: 'state', state: 'ended', id: 'MSONG000002', audio: true });
+    await sees(() => lastPlay().id === 'MSONG000003', 'hidden: an ended song plays the next');
+    assert.ok(holds.length > 0 && holds.every(Boolean), 'the hold never dropped: ' + holds);
+    // the list done: YouTube Music's radio after the last song (asked once it plays), then its songs not played yet
+    await on('MSONG000003');
+    d.send({ ev: 'state', state: 'ended', id: 'MSONG000003', audio: true });
+    await sees(() => lastPlay().id === 'MSONG000004', 'the last song of the list');
+    await on('MSONG000004');
+    await sees(() => music('queue').length === 1, 'the radio asked while the last song plays');
+    assert.deepStrictEqual(music('queue')[0], { cmd: 'music', op: 'queue', id: 'RDAMVMMSONG000004', video: 'MSONG000004' });
+    d.send({ ev: 'music', op: 'queue', id: 'RDAMVMMSONG000004', title: 'Radio', items: [S('MSONG000004', 'Fourth song'), S('MSONG000001', 'First song'), S('RADIO000001', 'Radio one'), S('RADIO000002', 'Radio two')] });
+    await sleep(50);
+    holds.length = 0;
+    d.send({ ev: 'state', state: 'ended', id: 'MSONG000004', audio: true });
+    await sees(() => lastPlay().id === 'RADIO000001', 'the radio: not the song itself, not one played');
+    assert.ok(lastPlay().audio === true && holds.every(Boolean), 'a song, the hold kept');
+    // Repeat on: an end plays nothing next (the service plays it again)
+    await on('RADIO000001');
+    hu.ctx.settings.set('repeat', true);
+    let n0 = nPlay();
+    d.send({ ev: 'state', state: 'ended', id: 'RADIO000001', audio: true });
+    await sleep(300);
+    assert.strictEqual(nPlay(), n0, 'Repeat on: nothing next');
+    hu.ctx.settings.set('repeat', false);
+    // a song that fails (Music Premium only): its reason for 4 s, then the next, which plays
+    await on('RADIO000001');
+    d.send({ ev: 'state', state: 'error', id: 'RADIO000001', audio: true });
+    d.send({ ev: 'error', msg: 'This video is available to Music Premium members only' });
+    await sees(() => lastPlay().id === 'RADIO000002', 'a failed song: the next one');
+    await on('RADIO000002');
+    // the radio not there yet when a song ends (hidden): held while it comes, then its first song plays
+    await sees(() => music('queue').length === 2, 'the radio after the song playing asked');
+    holds.length = 0;
+    d.send({ ev: 'state', state: 'ended', id: 'RADIO000002', audio: true });
+    await sleep(150);
+    d.send({ ev: 'music', op: 'queue', id: 'RDAMVMRADIO000002', items: [S('RADIO000002', 'Radio two'), S('RADIO000003', 'Radio three')] });
+    await sees(() => lastPlay().id === 'RADIO000003', 'the radio came: its song plays');
+    assert.ok(holds.length > 0 && holds.every(Boolean), 'held while the radio came: ' + holds);
+    await on('RADIO000003');
+    // an album: its page (mlist), three failures in a row stop it, an offline one does not skip
+    hu.ui.isVisible = iv;
+    hu.handlers.BTN_MUSIC(); await sleep(50); await drawn();
+    tgt('m:2:MPREb_demoalbum01').run(); await sleep(50);
+    await sees(() => music('album').length === 1, 'the album asked');
+    const AL = [1, 2, 3, 4, 5].map((k) => S('ALBUMSONG0' + k, 'Album song ' + k));
+    d.send({ ev: 'music', op: 'album', id: 'MPREb_demoalbum01', title: 'Demo Album', sub: 'Album • Demo Artist', items: AL });
+    await sleep(80); await drawn();
+    assert.ok(texts.indexOf('Demo Album') >= 0 && texts.indexOf('5 songs · Album • Demo Artist') >= 0 && tgt('m:0:ALBUMSONG01'), 'the album page: ' + texts.join('|'));
+    tgt('m:0:ALBUMSONG01').run();
+    await sees(() => lastPlay().id === 'ALBUMSONG01', 'an album song plays');
+    const fail = async (id, offline) => { d.send({ ev: 'state', state: 'error', id, audio: true }); d.send(Object.assign({ ev: 'error', msg: offline ? 'network unreachable' : 'Video unavailable' }, offline ? { offline: true } : {})); await sleep(150); };
+    await fail('ALBUMSONG01');
+    await sees(() => lastPlay().id === 'ALBUMSONG02', 'one failed: the next');
+    await fail('ALBUMSONG02');
+    await sees(() => lastPlay().id === 'ALBUMSONG03', 'two failed: the next');
+    n0 = nPlay();
+    await fail('ALBUMSONG03');
+    await sleep(200);
+    assert.strictEqual(nPlay(), n0, 'three in a row: it stops');
+    await drawn();
+    assert.ok(tgt('ov:play') && texts.some((s) => /^Error: Video unavailable/.test(s)), 'the error and Try again: ' + texts.join('|'));
+    n0 = nPlay();
+    tgt('ov:play').run();
+    await sees(() => nPlay() > n0 && lastPlay().id === 'ALBUMSONG03' && lastPlay().audio === true, 'Try again: the song, as a song');
+    await on('ALBUMSONG03');
+    n0 = nPlay();
+    await fail('ALBUMSONG03', true);
+    await sleep(200);
+    assert.strictEqual(nPlay(), n0, 'offline: no skipping');
+    // an artist: its top songs and its albums
+    hu.handlers.BTN_MUSIC(); await sleep(50); await drawn();
+    tgt('m:3:' + ART).run(); await sleep(50);
+    await sees(() => music('artist').length === 1, 'the artist asked');
+    d.send({ ev: 'music', op: 'artist', id: ART, title: 'Demo Artist', items: SONGS.slice(0, 2), albums: [{ id: 'MPREb_demoalbum01', title: 'Demo Album', sub: '2024' }] });
+    await sleep(80); await drawn();
+    assert.ok(texts.indexOf('Demo Artist · Top songs') >= 0 && tgt('m:0:MSONG000002') && tgt('m:1:MPREb_demoalbum01'), 'the artist page: ' + keys());
+    // Added 2026-12-09 in a local fork of RideTube (upstream #25 on the Music build): README.md, This fork.
+    // Liked songs (playlist LM, raw YouTube channel names): the artist without " - Topic" on the tiles and in the cluster's
+    // list (play's next: the following 5, the last one none); Previous then Next steps over the song as shown
+    hu.handlers.BTN_MUSIC(); await sleep(50); await drawn();
+    tgt('m:0:::liked').run(); await sleep(50);
+    await sees(() => d.cmds('playlist').some((m) => m.id === 'LM'), 'Liked songs asked');
+    const LK = [1, 2, 3, 4, 5, 6, 7, 8].map((k) => ({ id: 'LIKEDSONG0' + k, title: 'Liked ' + k, channel: 'Liked Artist - Topic', duration_s: 180 }));
+    d.send({ ev: 'playlist', id: 'LM', items: LK });
+    await sleep(80); await drawn();
+    assert.ok(tgt('m:0:LIKEDSONG01') && texts.some((t) => /Liked Artist/.test(t)) && !texts.some((t) => / - Topic/.test(t)), 'the tiles: the artist without " - Topic": ' + texts.join('|'));
+    tgt('m:0:LIKEDSONG01').run();
+    await sees(() => lastPlay().id === 'LIKEDSONG01', 'a liked song plays');
+    const nx = (m) => (m.next || []).map((r) => [r.id, r.channel]);
+    assert.deepStrictEqual(nx(lastPlay()), [2, 3, 4, 5, 6].map((k) => ['LIKEDSONG0' + k, 'Liked Artist']), 'next: the following 5, the artist as shown');
+    assert.strictEqual(lastPlay().audio, true);
+    await on('LIKEDSONG01');
+    assert.ok(texts.indexOf('Liked Artist') >= 0 && !texts.some((t) => / - Topic/.test(t)), 'the Music view: the artist as shown: ' + texts.join('|'));
+    await wheel('next');
+    await sees(() => lastPlay().id === 'LIKEDSONG02', 'next');
+    await on('LIKEDSONG02', 1500);
+    await wheel('prev');
+    await sees(() => lastPlay().id === 'LIKEDSONG01', 'previous within 3 s');
+    assert.deepStrictEqual(nx(lastPlay())[0], ['LIKEDSONG02', 'Liked Artist'], 'the song stepped back over: as shown (current())');
+    await on('LIKEDSONG01');
+    hu.handlers.BTN_MUSIC(); await sleep(50); await drawn();
+    if (tgt('m:0:::liked')) { tgt('m:0:::liked').run(); await sleep(80); }   // (the Music page, else still Liked songs)
+    await drawn();
+    assert.ok(tgt(/^m:\d+:LIKEDSONG08$/), 'Liked songs again: ' + keys());
+    disp.onPageFocus(tgt(/^m:\d+:LIKEDSONG08$/).key);
+    tgt(/^m:\d+:LIKEDSONG08$/).run();
+    await sees(() => lastPlay().id === 'LIKEDSONG08', 'the last liked song plays');
+    assert.deepStrictEqual(lastPlay().next, [], 'the last: nothing next');
+    await on('LIKEDSONG08');
+    // signed out: Search music and Sign in only (the search's rows stay)
+    hu.handlers.BTN_MUSIC(); await sleep(50);
+    d.send({ ev: 'auth', state: 'signed_out' });
+    await sleep(80); await drawn();
+    assert.ok(tgt('m:0:::msearch') && tgt('m:0:::signin') && !tgt('m:0:::liked') && texts.indexOf('Your liked songs and playlists') >= 0 && texts.indexOf('Mixes') < 0, 'signed out: ' + keys());
+    // signed in again: the mixes asked again; the ones this sign-in cannot get: said so
+    d.send({ ev: 'auth', state: 'signed_in' });
+    await sees(() => music('mixes').length === 2, 'signed in again: the mixes asked again');
+    d.send({ ev: 'music', op: 'mixes', error: 'not offered' });
+    await sleep(80); await drawn(); hu.ctx.scroll(4000); await drawn();
+    assert.ok(texts.indexOf('Your mixes are not offered for this sign-in. Radio from any song still works') >= 0, 'not offered: said: ' + texts.join('|'));
+    // an app that comes back to a song the service plays: the Music view
+    const nConn = d.conns;
+    d.conn.destroy();
+    await until(() => d.conns > nConn, 5000, 'the app connects again');
+    await sleep(100);
+    d.send({ ev: 'hello', service: '0.5.82', caps: CAPS.concat('music') });
+    d.send({ ev: 'state', state: 'playing', id: 'RESTART0001', title: 'Played before', audio: true });
+    d.send({ ev: 'time', elapsed: 5000, total: 200000 });
+    await sleep(100);
+    hu.handlers.BTN_NOW(); await sleep(50); await drawn();
+    assert.ok(texts.indexOf('Music') >= 0 && texts.indexOf('Played before') >= 0 && !tgt('ov:full'), 'after a restart: the Music view: ' + keys());
+    await lastIs(d, { cmd: 'video', on: false }, 'and no picture asked');
+    d.send({ ev: 'state', state: 'idle' });
+    d.send({ ev: 'auth', state: 'signed_in' });
+    hu.ui.visible = v; hu.ctx.background = bg;
+    await sleep(4100);                                    // (its notes gone before the next test's)
+    console.log('ok   Music: hidden without the cap; the page; Search music under Typing while driving; a late answer ignored; a song plays audio:true with no video, the Music view; next and previous (screen, wheel); ended hidden: the next, the hold kept; the radio; Repeat; failures (3 stop, offline none, Try again); album, artist, mixes not offered, signed out; after a restart; long titles: the album only where it clears the second line; fit keeps a text that fits its own box; Liked songs without " - Topic", next in play');
 }

@@ -1,8 +1,8 @@
 {
   "id": "jap_ridetube",
   "title": "YouTube",
-  "description": "Video in the car, a local fork of RideTube 0.6.7 (JustAnotherPU/ridetube, GPL-3.0-or-later), an unofficial client for YouTube, not affiliated with Google or YouTube. Your Home, Subscriptions, Watch later, History and playlists (signed in on the car), search, channels and chapters; the sound through the car's media player, the picture and typing in every gear by default (the Picture while driving and Typing while driving settings; off, only in P at 0 km/h); Read aloud, off by default, says a video's title on its first press (the fork's RideTube service 0.5.80). Needs the jap-ridetube-d tool.",
-  "version": "0.6.73",
+  "description": "Video in the car, a local fork of RideTube 0.6.7 (JustAnotherPU/ridetube, GPL-3.0-or-later), an unofficial client for YouTube, not affiliated with Google or YouTube. Your Home, Subscriptions, Watch later, History and playlists (signed in on the car), search, channels and chapters; Music: YouTube Music's songs, albums, artists, liked songs, playlists and mixes, the sound only, playing on through the queue and radio (the fork's RideTube service 0.5.82); the sound through the car's media player, the picture and typing in every gear by default (the Picture while driving and Typing while driving settings; off, only in P and stopped); Read aloud, off by default, says a video's title on its first press (the fork's RideTube service 0.5.80). Needs the jap-ridetube-d tool.",
+  "version": "0.6.74",
   "license": "GPL-3.0-or-later",
   "vendor": "custom",
   "loggingId": "OAA6",
@@ -32,8 +32,8 @@
     },
     "org.genivi.am.commandinterface.CommandControl": {
       "_instances": "1",
-      "_methods": ["getListMainSinks"],
-      "_broadcasts": ["volumeChanged", "sinkMuteStateChanged"]
+      "_methods": ["getListMainSinks", "getListMainSinkSoundProperties"],
+      "_broadcasts": ["volumeChanged", "sinkMuteStateChanged", "mainSinkSoundPropertyChanged", "sinkNotification"]
     }
   },
   "screens": [
@@ -107,6 +107,11 @@
           "button",
           "BTN_HOME",
           "Home"
+        ],
+        [
+          "button",
+          "BTN_MUSIC",
+          "Music"
         ],
         [
           "button",

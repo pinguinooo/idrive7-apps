@@ -1,5 +1,5 @@
 'use strict';
-// Modified 2026-11-27 in a local fork of RideTube (Picture and Typing while driving, Read aloud; YouTube-style look; no-internet note): README.md, This fork.
+// Modified 2026-11-27 in a local fork of RideTube (Picture and Typing while driving, Read aloud; YouTube-style look; no-internet note; 2026-12-09 Music): README.md, This fork.
 /**
  * yt.js - RideTube's link to the car daemon jap-ridetube-d (ytd.js) and its playback state.
  *
@@ -11,6 +11,8 @@
  *                         health (cap health), related{id} (cap related)
  *                         library, download{id,meta,quality}, remove{id}, auto_download{max} (cap download)
  *                         say{text,lang}, hush (cap say: the fork's Read aloud, service 0.5.80)
+ *                         play{...,audio:true}: a song, the sound only (cap music: the fork's Music, service 0.5.82);
+ *                         music{op:search,q} | {op:album|artist,id} | {op:queue,id:RD...,video?} | {op:mixes} (cap music)
  *          Daemon -> app: (a played video is deleted from the car once stopped; a download stays until removed and
  *                         plays with no network)
  *                         results{q,items:[{id,title,channel,duration_s,meta?}]} thumb{id,w,h,rgba(base64)}: 160x90 or 320x180
@@ -32,6 +34,10 @@
  *                         first, on every change; auto_download{max}; error{msg,offline:true}: a play failed with no network
  *                         a tile may carry short:true (a Short: shown only with the Show Shorts setting)
  *                         say{state:speaking|done|busy|error,msg?} (cap say): the service speaking a text, or why not
+ *                         state{...,audio:true} while a song plays audio only; music{op,q|id,...|error} (cap music):
+ *                         search {songs,albums,artists}, album {title,sub,items}, artist {title,items,albums}, queue
+ *                         {title,items} (a mix, or YouTube Music's radio after a song), mixes {items:[{id,title,sub}]};
+ *                         a song is a video item with music:true; error: signed out | feed offline | not offered | bad id | bad query
  *          Thumbs are asked lazily (Model.wantThumb, from the screens' draw path): only for the tiles drawn.
  *          The daemon signs in itself (TV device sign-in) and keeps the tokens; none come here.
  *          The daemon stops playback within 1 s of this socket closing, so the app keeps it open hidden too.
@@ -50,6 +56,8 @@ const isPl = (x) => typeof x === 'string' && PL_RE.test(x), isVid = (x) => typeo
 const PL_MAX = 60, PL_ITEMS = 1000;   // the playlists shown, the videos of one (and of Watch later)
 const HEALTH_MS = 60000;             // a health check row may take this long (the service tries a real extract)
 const LOG_ERRORS = ['closed', 'busy', 'offline', 'failed'];   // logs_error's msg; 'old': a service without send_logs
+// Music (cap music): an album's, an artist's and a mix or radio's ids; a song list's length; the mixes kept 10 min
+const ALBUM_RE = /^MPREb_[\w-]{5,40}$/, ARTIST_RE = /^UC[\w-]{22}$/, MIX_RE = /^RD[\w-]{2,64}$/, SONGS = 200, MIXES_MS = 600000;
 
 class Ctl {
     constructor(path, log) {
@@ -149,6 +157,10 @@ class Model {
         this.autoDl = 0;             // the auto-download setting (0: off), told to the daemon on every connect
         this.errorOffline = false;   // the last play error came with no network
         this.speaking = false;       // Read aloud (cap say): the service is saying a text
+        // Music (cap music): the last search's songs, albums and artists; the list page shown (an album, an artist, a mix);
+        // the radio after the song playing (op queue RDAMVM<id>); the account's mixes. audio: the play is a song, sound only
+        this.music = { q: null, searching: false, error: null, t: 0, songs: [], albums: [], artists: [], list: null, radio: null, mixes: null };
+        this.audio = false;
         this.rev = 0;                // bumped on every change the screens show
     }
     active() { return ACTIVE.indexOf(this.state) >= 0; }
@@ -170,7 +182,9 @@ class Model {
         this.connected = on;
         if (on) { this.send(Object.assign({ cmd: 'hello' }, this.hi)); this.send({ cmd: 'status' }); this.send({ cmd: 'auth_status' }); this.send({ cmd: 'positions' }); this.videoOn = null; this._video(); } else {
             this.caps = []; this.hello = false; this.clock = null; this.library = []; this.speaking = false;
-            this.searching = false; this.state = 'idle'; this.pending.clear();
+            this.searching = false; this.state = 'idle'; this.audio = false; this.pending.clear();
+            this.music.searching = false;
+            [this.music.list, this.music.radio, this.music.mixes].forEach((x) => { if (x) x.loading = false; });
             this.auth = { state: 'unknown', code: null, url: null, msg: null };
             Object.keys(this.feeds).forEach((w) => { this.feeds[w].loading = false; });
             if (this.logs && this.logs.state === 'sending') this.logs = { state: 'error', msg: 'failed' };
@@ -196,9 +210,10 @@ class Model {
             if (typeof m.pct === 'number') this.pct = m.pct;
             // another video than the one asked (the daemon's own, after an app restart): title and channel from a list;
             // either way the daemon's title wins unless it is only the id (said while preparing)
-            if (m.id !== undefined && m.id !== this.id) { const r = this.item(m.id); this.id = m.id; this.title = r ? String(r.title || '') : ''; this.channel = r ? String(r.channel || '') : ''; }
+            if (m.id !== undefined && m.id !== this.id) { const r = this.item(m.id); this.id = m.id; this.title = r ? String(r.title || '') : ''; this.channel = r ? (m.audio === true ? songArtist(r.channel) : String(r.channel || '')) : ''; }
             const t = m.title === undefined ? '' : String(m.title || '');
             if (t && (t !== this.id || !this.title)) this.title = t;
+            if (m.id !== undefined || this.state === 'idle') this.audio = m.audio === true;   // (the service's own play after an app restart too)
             if (this.state !== 'error') this.error = null;
             if (this.state !== 'preparing') this.retry = 0;
             if (this.state === 'idle' || (was !== 'preparing' && this.state === 'preparing')) { this.elapsed = 0; this.total = 0; }
@@ -206,7 +221,7 @@ class Model {
             if (this.state === 'playing' && was !== 'playing' && was !== 'paused') { this.videoOn = null; this._video(); }
         } else if (m.ev === 'auth') {
             this.auth = { state: String(m.state || 'signed_out'), code: m.code ? String(m.code) : null, url: typeof m.url === 'string' ? m.url : null, msg: m.msg ? String(m.msg) : null };
-            if (this.auth.state !== 'signed_in') { this.feeds = {}; this.chans = null; this.chan = null; this.pls = null; this.plist = null; this._prune(); }   // signed out: nobody's feed left on screen
+            if (this.auth.state !== 'signed_in') { this.feeds = {}; this.chans = null; this.chan = null; this.pls = null; this.plist = null; this.music.mixes = null; this._prune(); }   // signed out: nobody's feed left on screen
         } else if (m.ev === 'channels') {
             if (!this.chans) return;
             this.chans.loading = false;
@@ -322,7 +337,10 @@ class Model {
         if (this.chan) f.push(this.chan);
         if (this.plist) f.push(this.plist);
         if (this.related) f.push(this.related);
-        return this.results.concat(this.resume, this.library, ...f.map((x) => x.items || []), ...f.map((x) => [].concat(...(x.shelves || []).map((s) => s.items))));
+        const mu = this.music;
+        if (mu.list) f.push(mu.list);
+        if (mu.radio) f.push(mu.radio);
+        return this.results.concat(this.resume, this.library, ...f.map((x) => x.items || []), ...f.map((x) => [].concat(...(x.shelves || []).map((s) => s.items))), mu.songs);
     }
     /** the videos whose pictures the playlist tiles show */
     _plThumbs() { return ((this.pls && this.pls.items) || []).map((p) => p.thumb).filter(Boolean); }
@@ -372,7 +390,8 @@ class Model {
     /** o: { quality, skip, noUpscale } (the settings; noUpscale: frames at the video's size), sent as they are */
     play(id, rect, fill, it, o) {
         const r = it || this.item(id);
-        this.id = id; this.title = r ? String(r.title || '') : ''; this.channel = r ? String(r.channel || '') : ''; this.state = 'preparing'; this.pct = 0; this.elapsed = 0; this.total = 0; this.error = null; this.retry = 0;
+        this.audio = !!(o && o.audio);   // a song (cap music): the sound only
+        this.id = id; this.title = r ? String(r.title || '') : ''; this.channel = r ? (this.audio ? songArtist(r.channel) : String(r.channel || '')) : ''; this.state = 'preparing'; this.pct = 0; this.elapsed = 0; this.total = 0; this.error = null; this.retry = 0;
         this.resumeWait = true; this.resumed = null;
         this._changed();
         // the account's own resume point (the tile's), used by the daemon when this car never played it
@@ -419,8 +438,11 @@ class Model {
     /** a feed with no answer after ms: an error, as for searches */
     checkFeeds(now, ms) {
         let any = false;
-        FEEDS.map((w) => this.feeds[w]).concat([this.chans, this.chan, this.pls, this.plist, this.related, this.health])
+        const mu = this.music, rd = mu.radio, rdWait = !!(rd && rd.loading);
+        FEEDS.map((w) => this.feeds[w]).concat([this.chans, this.chan, this.pls, this.plist, this.related, this.health, mu.list, rd, mu.mixes])
             .forEach((f) => { if (f && f.loading && now - f.t >= (f === this.health ? HEALTH_MS : f.rest ? ms * 6 : ms)) { f.loading = false; f.error = 'No answer from the RideTube service'; any = true; } });
+        if (mu.searching && now - mu.t >= ms) { mu.searching = false; mu.error = 'No answer from the RideTube service'; any = true; }
+        if (rdWait && !rd.loading && this.onRelated) this.onRelated(rd);          // (a next waiting for the radio: none comes)
         if (any) this._changed();
         return any;
     }
@@ -551,7 +573,7 @@ class Model {
     _resumeTick(now) {
         if (!this.resumeWait || this.state !== 'playing') return;
         this.resumeWait = false;
-        if (this.elapsed > 10000) this.resumed = { id: this.id, ms: this.elapsed, until: now + 10000 };
+        if (this.elapsed > 10000 && !this.audio) this.resumed = { id: this.id, ms: this.elapsed, until: now + 10000 };   // (a song starts at 0: never resumed)
     }
     /** the resume notice to show now, or null */
     resumedNow(now) {
@@ -588,6 +610,90 @@ class Model {
     /** it stops saying (a video it paused plays on) */
     hush() { return this.speaking && this.can('say') ? this.send({ cmd: 'hush' }) : false; }
     ev_say(m) { this.speaking = m.state === 'speaking'; }
+
+    /* ---------- Music (the fork's service 0.5.82, cap music): YouTube Music's songs, albums, artists, mixes ---------- */
+    /** search YouTube Music (songs, albums, artists at once; never signed in on the service): false without the cap */
+    musicSearch(q) {
+        q = String(q || '').trim().slice(0, 200);
+        const mu = this.music;
+        if (!q || !this.can('music')) return false;
+        Object.assign(mu, { q, searching: true, error: null, t: Date.now(), songs: [], albums: [], artists: [] });
+        this._prune();
+        this._changed();
+        if (this.send({ cmd: 'music', op: 'search', q })) return true;
+        mu.searching = false; mu.error = 'The RideTube service (jap-ridetube-d) is not running';
+        return false;
+    }
+    /** the list page: op album | artist (its top songs and albums) | queue (a mix: RD...), title shown until it loads */
+    openMusic(op, id, title) {
+        const re = op === 'album' ? ALBUM_RE : op === 'artist' ? ARTIST_RE : op === 'queue' ? MIX_RE : null;
+        if (!re || typeof id !== 'string' || !re.test(id) || !this.can('music')) return false;
+        const mu = this.music;
+        if (!mu.list || mu.list.op !== op || mu.list.id !== id) { mu.list = { op, id, title: String(title || ''), sub: '', items: [], albums: [] }; this._prune(); }
+        const l = mu.list;
+        if (l.loading) return false;
+        Object.assign(l, { loading: true, error: null, t: Date.now() });
+        this._changed();
+        if (this.send({ cmd: 'music', op, id })) return true;
+        l.loading = false; l.error = 'The RideTube service (jap-ridetube-d) is not running';
+        return false;
+    }
+    /** YouTube Music's radio after song id (what plays once its list is done); asked once per song */
+    loadRadio(id) {
+        const mu = this.music;
+        if (!this.can('music') || !isVid(id) || (mu.radio && mu.radio.id === id)) return false;
+        mu.radio = { id, items: [], loading: true, error: null, t: Date.now() };
+        this._prune();
+        this._changed();
+        if (this.send({ cmd: 'music', op: 'queue', id: 'RDAMVM' + id, video: id })) return true;
+        mu.radio.loading = false; mu.radio.error = 'The RideTube service (jap-ridetube-d) is not running';
+        return false;
+    }
+    /** the account's mixes (signed in); kept 10 min, as the service keeps a channel list */
+    loadMixes() {
+        const mu = this.music, x = mu.mixes;
+        if (!this.can('music') || this.auth.state !== 'signed_in' || (x && (x.loading || (!x.error && Date.now() - x.t < MIXES_MS)))) return false;
+        mu.mixes = { items: x ? x.items : [], loading: true, error: null, t: Date.now() };
+        this._changed();
+        if (this.send({ cmd: 'music', op: 'mixes' })) return true;
+        mu.mixes.loading = false; mu.mixes.error = 'The RideTube service (jap-ridetube-d) is not running';
+        return false;
+    }
+    ev_music(m) {
+        const mu = this.music, err = m.error ? String(m.error) : null;
+        // a song: a video item played as sound (music:true), its artists without YouTube's " - Topic"
+        const songs = (a, n) => valid(a, n).filter((r) => isVid(r.id) && !r.short)
+            .map((r) => Object.assign({}, r, { music: true, channel: songArtist(r.channel) }));
+        const rows = (a, re, n) => (Array.isArray(a) ? a : []).filter((x) => x && typeof x.id === 'string' && re.test(x.id)).slice(0, n)
+            .map((x) => ({ id: x.id, title: String(x.title || x.id), sub: String(x.sub || '') }));
+        if (m.op === 'search') {
+            if (!mu.searching || m.q !== mu.q) return;                            // an older search's late answer
+            mu.searching = false; mu.error = err;
+            mu.songs = err ? [] : songs(m.songs, 20);
+            mu.albums = err ? [] : rows(m.albums, ALBUM_RE, 20);
+            mu.artists = err ? [] : rows(m.artists, ARTIST_RE, 10);
+        } else if (m.op === 'album' || m.op === 'artist' || m.op === 'queue') {
+            const l = mu.list, rd = mu.radio;
+            if (l && l.op === m.op && l.id === m.id) {
+                l.loading = false; l.error = err;
+                if (!err) {
+                    l.items = songs(m.items, SONGS); l.albums = rows(m.albums, ALBUM_RE, 20);
+                    if (m.title) l.title = String(m.title);
+                    l.sub = String(m.sub || '');
+                }
+            }
+            if (m.op === 'queue' && rd && m.id === 'RDAMVM' + rd.id) {
+                rd.loading = false; rd.error = err; rd.items = err ? [] : songs(m.items, SONGS);
+                if (this.onRelated) this.onRelated(rd);                           // (main.js: a next waiting for it)
+            }
+        } else if (m.op === 'mixes') {
+            const x = mu.mixes;
+            if (!x) return;
+            x.loading = false; x.error = err; x.t = Date.now();
+            if (!err) x.items = rows(m.items, MIX_RE, 20);
+        } else return;
+        this._prune();
+    }
 }
 
 /** "Élise Atelier" -> "elise atelier": what a channel search compares */
@@ -598,6 +704,8 @@ function fold(t) {
 }
 // at most n videos and n Shorts (short:true): Shorts never push videos out, so with Show Shorts off (main.js) a
 // Shorts-heavy list still shows its n videos
+// a song's artist as shown: YouTube's " - Topic" channel name without it (the raw name stays in the lists, for hidden channels)
+const songArtist = (s) => String(s || '').replace(/ - Topic$/, '');
 function valid(items, n) {
     let v = 0, s = 0;
     n = n || 100;
@@ -654,4 +762,4 @@ function drivingGate(parked, on) {
     return () => { const moving = parked.moving(); return !on() && moving; };
 }
 
-module.exports = { Ctl, Model, clock, SOCKET, FEEDS, FEED_MAX, SHELF_MAX, followStoreProxy, PICTURE, TYPING, READ, SETTINGS_V, migrateSettings, drivingGate };
+module.exports = { Ctl, Model, clock, SOCKET, FEEDS, FEED_MAX, SHELF_MAX, followStoreProxy, PICTURE, TYPING, READ, SETTINGS_V, migrateSettings, drivingGate, songArtist };

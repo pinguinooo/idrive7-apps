@@ -270,5 +270,19 @@
   "3. Save the file, then send it to Claude": "3. Sla het bestand op en stuur het naar Claude",
   "The file is kept for {minutes} min": "Het bestand blijft {minutes} min bewaard",
   "Downloaded. The file is gone from the car.": "Gedownload. Het bestand staat niet meer in de auto.",
-  "Could not collect the logs: {error}": "Logs verzamelen mislukt: {error}"
+  "Could not collect the logs: {error}": "Logs verzamelen mislukt: {error}",
+  "Search music": "Muziek zoeken",
+  "Songs": "Nummers",
+  "Albums": "Albums",
+  "Artists": "Artiesten",
+  "Liked songs": "Leuke nummers",
+  "Your playlists": "Je playlists",
+  "Mixes": "Mixen",
+  "Top songs": "Topnummers",
+  "{count} song|{count} songs": "{count} nummer|{count} nummers",
+  "Your liked songs and playlists": "Je leuke nummers en playlists",
+  "Your mixes are not offered for this sign-in. Radio from any song still works": "Je mixen zijn er niet voor deze aanmelding. Radio bij elk nummer werkt nog wel",
+  "No songs found": "Geen nummers gevonden",
+  "Music: the sound plays through the car": "Muziek: het geluid komt uit de auto",
+  "Music needs RideTube service 0.5.82": "Muziek vereist RideTube-service 0.5.82"
 }

@@ -271,5 +271,19 @@
   "3. Save the file, then send it to Claude": "3. 파일을 저장한 뒤 Claude에게 보내세요",
   "The file is kept for {minutes} min": "파일은 {minutes}분 동안 보관됩니다",
   "Downloaded. The file is gone from the car.": "다운로드했습니다. 차에서 파일을 지웠습니다.",
-  "Could not collect the logs: {error}": "로그를 모으지 못했습니다: {error}"
+  "Could not collect the logs: {error}": "로그를 모으지 못했습니다: {error}",
+  "Search music": "음악 검색",
+  "Songs": "노래",
+  "Albums": "앨범",
+  "Artists": "아티스트",
+  "Liked songs": "좋아요 표시한 노래",
+  "Your playlists": "내 재생목록",
+  "Mixes": "믹스",
+  "Top songs": "인기 곡",
+  "{count} song|{count} songs": "노래 {count}곡",
+  "Your liked songs and playlists": "좋아요 표시한 노래와 재생목록",
+  "Your mixes are not offered for this sign-in. Radio from any song still works": "이 로그인으로는 믹스를 받을 수 없습니다. 노래마다 라디오는 계속 됩니다",
+  "No songs found": "노래를 찾을 수 없습니다",
+  "Music: the sound plays through the car": "음악: 소리는 차에서 나옵니다",
+  "Music needs RideTube service 0.5.82": "음악에는 RideTube 서비스 0.5.82가 필요합니다"
 }

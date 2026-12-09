@@ -270,5 +270,19 @@
   "3. Save the file, then send it to Claude": "3. Сохраните файл и отправьте его Claude",
   "The file is kept for {minutes} min": "Файл хранится {minutes} мин",
   "Downloaded. The file is gone from the car.": "Скачано. Файла больше нет в автомобиле.",
-  "Could not collect the logs: {error}": "Не удалось собрать журналы: {error}"
+  "Could not collect the logs: {error}": "Не удалось собрать журналы: {error}",
+  "Search music": "Поиск музыки",
+  "Songs": "Песни",
+  "Albums": "Альбомы",
+  "Artists": "Исполнители",
+  "Liked songs": "Понравившиеся",
+  "Your playlists": "Ваши плейлисты",
+  "Mixes": "Миксы",
+  "Top songs": "Популярные песни",
+  "{count} song|{count} songs": "{count} песня|{count} песни|{count} песен",
+  "Your liked songs and playlists": "Понравившиеся песни и плейлисты",
+  "Your mixes are not offered for this sign-in. Radio from any song still works": "Ваши миксы недоступны для этого входа. Радио по любой песне работает",
+  "No songs found": "Песни не найдены",
+  "Music: the sound plays through the car": "Музыка: звук идёт через машину",
+  "Music needs RideTube service 0.5.82": "Для музыки нужна служба RideTube 0.5.82"
 }

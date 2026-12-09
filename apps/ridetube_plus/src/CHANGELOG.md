@@ -1,5 +1,60 @@
 # Changelog
 
+## App 0.6.74 and service 0.5.82 (local fork, 2026-12-09)
+
+Music: YouTube Music's songs inside RideTube, the sound only.
+
+- A Music page (a chip after Home and a menu entry, both only with service 0.5.82, cap `music`): Search music (the HMI's
+  keyboard under Typing while driving, as every search), Liked songs, your playlists and your mixes, a search's songs,
+  albums and artists; an album, an artist, a playlist or a mix opens as its songs (`apps/jap_ridetube/music.js`).
+- A song plays the sound only: no picture, so no picture rule and no video fetched (the service's `play` `audio`,
+  `ytfetch.py --audio-only`: a tagged `audio.m4a`, no ytdec). The player is podcast mode titled Music with the album
+  under the title; its big previous / next skip songs, the bar seeks. The car's media player, the cluster's title and
+  the steering wheel work as for videos.
+- A song's list plays on by itself, with the app shown or hidden, then YouTube Music's radio after the last one (`/next`
+  `RDAMVM<id>`); Repeat plays the song again. A song YouTube refuses (Music Premium only, region) shows its reason and
+  the next one plays; three in a row stop it; no internet stops it at once.
+- Search, albums, artists and radio go to music.youtube.com anonymously. Liked songs and mixes use the TV sign-in's
+  token: Liked songs tries the TV client's `VLLM`, then YouTube Music's `FEmusic_liked_videos`; mixes `FEmusic_home`. Both
+  are unproven with a real account; a refusal says so ("Your mixes are not offered for this sign-in").
+- Not built: Premium audio, uploads, downloading songs, YouTube Music history, repeat of a whole list.
+- Fixed in the service: a quality change sent while a new play was stopping the old video restarted the old one and
+  cancelled the new play (videos too).
+- Long song or video titles: the album or chapter line shows only where it clears the title's second line (the chapter
+  overprint on videos was older than Music). A text that fits its own box is no longer cut by a float rounding (the
+  scrub time, Up next, the toast; older than Music too).
+- The description says "only in P and stopped" (no km/h). No new setting, so no settings migration.
+- Chinese: 8 characters added to `ridetube-zh-CN.json` (`tools/add_zh_glyphs.py`; the old glyphs byte for byte).
+- Tests: `test_ridetube.js` (Music model, Music in the built app), the service's `test_ytd.js` (13 more),
+  `test_ytfetch.py`, `test_sequences.js` (song scenarios); `tools/mutate_music.py` (service and `--app` mutants);
+  `tools/shoot.js` adds 11 Music frames.
+- From upstream RideTube (its 0.7.1 / service 0.5.12), taken by cherry-pick onto this build (authors kept, each with
+  its upstream SHA):
+  - The sound after a pause: a resume while paused past the 60 s head, before its first tick, waits for `audio.m4a`
+    instead of giving the head again with a setTime past its end (`d4454aa`; it also makes the health check load the
+    yt-dlp update the fetches use, shown as "(updated)").
+  - The car keeping our source on a connection of its own after a pause (`connect` answers `E_ALREADY_EXISTS`, silence
+    until play was pressed again): that connection goes and ours is made anew (`5281ec8`; a new play's first time event
+    is no longer dropped right after the last play's).
+  - A refused sound (`E_NOT_POSSIBLE`) is asked again after 1, 2, 3 and 4 s, 10 s in all (`4bbb808`).
+  - A call or nav prompt during the head-to-full audio switch no longer skips the sound ahead (`d4c3fd4`).
+  - The volume pill shows the car's 0-100 visual volume of MainSink (#27, Robert Nisipeanu; `494f19a`).
+  - Korean text: tall glyph atlases go to the GPU in pieces (#28, jaimeen77-cmyk; `a0bc78e`), only atlases over 2048
+    rows (`0151c37`).
+  - The cluster and the head-up display list the video or song playing and the next 5 (#25, cars-done; `acfca42`,
+    resolved by hand onto Music: `play` keeps `audio` and adds `next`, a quality restart keeps both, a Read aloud clip
+    gets no list, a song's own item has no " - Topic").
+  - The touchpad's pointer shows over a full-screen video (the kit `display.js` part of `578589b`).
+  - Not taken: the Comments / Gemini side pane (Adam's call), the Polish catalog, upstream's README, guide and photos,
+    and its version bumps (the fork keeps 0.6.74 / 0.5.82: neither has shipped).
+- "Music" shows once in the car's menu: its own entry; the old video-search suggestion "Music" is gone (five
+  suggestions, an empty slot hidden).
+- Liked songs and playlist songs show the artist without YouTube's " - Topic" (tiles, the player, the cluster's list);
+  the raw name stays where hidden channels match.
+- Tests: `test_ytd.js` 6 more for the ported fixes with Read aloud, a song and a quality restart, and 1 for the time
+  throttle; `test_ridetube.js` (the menu, Liked songs, `next`, the touchpad pointer); `tools/mutate_upstream.py`
+  (service, `--app`, `--kit`); `tools/shoot.js` adds `21b-music-liked-songs` and `30-volume-pill`.
+
 ## App 0.6.73 and service 0.5.81 (local fork, 2026-12-06)
 
 Collect logs for Claude, and fixes from a code review.

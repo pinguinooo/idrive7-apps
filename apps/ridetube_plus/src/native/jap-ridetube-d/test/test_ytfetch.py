@@ -328,6 +328,65 @@ class Offline(unittest.TestCase, Pipeline):
         ytfetch.flatten_m4a(part, head, limit=len(data) // 2, udta=ytfetch.tags_udta('Head', 'Chan'))
         self.assertEqual(probe(head, 'format_tags=title,artist')['format']['tags'], {'title': 'Head', 'artist': 'Chan'})
 
+    def test_fetch_audio_only(self):
+        """fetch --audio-only (Music, 0.5.82): meta.json and a tagged audio.m4a (the artist from YouTube Music's list,
+        no " - Topic"), no video.h264 or index.bin; events meta, audio_ready, done; never with --stream"""
+        src = self.a
+
+        class YDL:
+            def __init__(self, p):
+                self.params = p
+
+            def extract_info(self, url, download, process):
+                return {'id': 'IluRBvnYMoY', 'title': 'Give Life Back to Music', 'channel': 'Daft Punk - Topic', 'artists': ['Daft Punk'],
+                        'duration': 60, 'formats': [{'vcodec': 'avc1.4d401f', 'protocol': 'https'},
+                                                    {'ext': 'm4a', 'vcodec': 'none', 'protocol': 'https'}]}
+
+            def process_ie_result(self, info, download):
+                if not download:
+                    return {'requested_downloads': [{'protocol': 'm3u8_native'}]}   # no ranged audio: yt-dlp's own download
+                dst = self.params['outtmpl']['default'].replace('%(ext)s', 'm4a')
+                shutil.copy(src, dst)
+                return {'requested_downloads': [{'filepath': dst}]}
+
+        d = os.path.join(self.tmp, 'audio_only')
+        os.makedirs(d, exist_ok=True)
+        saved = {k: getattr(ytfetch, k) for k in ('load_ytdlp', 'fetch_cover', 'tls_ctx', '_out', 'fail')}
+        out = io.StringIO()
+
+        def fail(msg):
+            raise SystemExit(msg)
+        try:
+            ytfetch.load_ytdlp = lambda pyz, cache: type('M', (), {'YoutubeDL': YDL})
+            ytfetch.fetch_cover = lambda vid, ctx=None, timeout=5: None
+            ytfetch.tls_ctx = lambda: None
+            ytfetch._out, ytfetch.fail = out, fail
+            self.assertEqual(ytfetch.main(['fetch', 'IluRBvnYMoY', d, '--audio-only', '--cache-dir', self.tmp]), 0)   # (positionals first: 3.12.3's argparse refuses them after --)
+            for bad in (['--stream', '1000,1000'], ['--stream', '1000,1000', '--video-only']):
+                with self.assertRaises(SystemExit) as cm:
+                    ytfetch.main(['fetch', 'IluRBvnYMoY', d, '--audio-only', *bad, '--cache-dir', self.tmp])
+                self.assertIn('--audio-only', str(cm.exception))
+        finally:
+            for k, v in saved.items():
+                setattr(ytfetch, k, v)
+        evs = [json.loads(x)['ev'] for x in out.getvalue().split('\n') if x]
+        self.assertEqual(evs[0], 'meta')
+        self.assertEqual([e for e in evs if e != 'audio'][1:], ['audio_ready', 'done'], evs)
+        self.assertEqual(sorted(os.listdir(d)), ['audio.m4a', 'meta.json'])
+        plain = os.path.join(self.tmp, 'audio_only_plain.m4a')
+        ytfetch.flatten_m4a(src, plain)
+        self.assertEqual(atoms(os.path.join(d, 'audio.m4a')), ['ftyp', 'moov', 'mdat'])
+        self.assertEqual(decoded(os.path.join(d, 'audio.m4a')), decoded(plain), 'the same audio')
+        self.assertEqual(probe(os.path.join(d, 'audio.m4a'), 'format_tags=title,artist')['format']['tags'],
+                         {'title': 'Give Life Back to Music', 'artist': 'Daft Punk'})
+        with open(os.path.join(d, 'meta.json')) as f:
+            self.assertEqual(json.load(f)['channel'], 'Daft Punk - Topic', 'meta.json as for a video')
+        self.assertEqual([ytfetch.song_artist(i, c) for i, c in (({'artists': ['A', 'B'], 'artist': 'X'}, 'C - Topic'), ({'artist': 'X'}, 'C'),
+                                                                 ({}, 'Daft Punk - Topic'), ({}, None))], ['A, B', 'X', 'Daft Punk', ''])
+        self.assertIsNone(ytfetch.unplayable({'formats': [{'ext': 'm4a', 'vcodec': 'none', 'protocol': 'https'}]}, audio_only=True))
+        self.assertEqual(ytfetch.unplayable({'formats': [{'vcodec': 'avc1', 'protocol': 'https'}, {'ext': 'm4a', 'vcodec': 'none', 'protocol': 'm3u8_native'}]}, audio_only=True),
+                         'YouTube offers this song in no format RideTube can play')
+
     def test_audio_plain_is_copied(self):
         plain, out = os.path.join(self.tmp, 'plain.m4a'), os.path.join(self.tmp, 'plain_out.m4a')
         ff('-i', clip(TMP), '-map', '0:a:0', '-c', 'copy', '-movflags', '+faststart', plain)

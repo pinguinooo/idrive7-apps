@@ -17,8 +17,18 @@ changes:
   get a speaker button. The speech is made on the car by the RideTube service 0.5.80 this repo installs (eSpeak NG,
   ten languages); with an older service the app says once that Read aloud needs 0.5.80, and a press plays the video.
 - **Collect logs for Claude**, a menu entry: the car gathers its logs, read-only, into one file and serves it once to
-  your phone on the car's own Wi-Fi hotspot (a QR code); no SSH. It needs the RideTube service 0.5.81 this repo
-  installs; with an older service the menu does not show it.
+  your phone on the car's own Wi-Fi hotspot (a QR code); no SSH. It needs the RideTube service 0.5.81 or newer (this
+  repo installs 0.5.82); with an older service the menu does not show it.
+- **Music**, a chip after Home and a menu entry: the video site's music catalogue, its songs, albums and artists
+  (Search music), Liked songs, your playlists and mixes. A song plays the sound only (no picture, so no picture rule),
+  through the car's media player like a video's sound, so the media screen, the cluster and the steering wheel work;
+  the list plays on by itself, then the catalogue's radio after the last song. It needs the RideTube service 0.5.82
+  this repo installs; with an older service it does not show. Liked songs and mixes use the car's TV sign-in and are
+  unproven until the car (`src/docs/CAR-DAY-SAFETY.md`, Step J).
+- **From upstream RideTube** (its later fixes, taken into 0.6.74 / 0.5.82): sound that went silent, was refused or
+  skipped ahead after a pause, a resume or a call; the volume pill shows the car's 0-100 level; Korean text draws on
+  the car; the cluster and head-up display list the video or song playing and the next 5; the touchpad's pointer shows
+  over a full-screen video. Unproven until the car: `src/docs/CAR-DAY-SAFETY.md`, Step K.
 - A dark look the app draws itself: a top bar with search and the account, page chips, video cards, a watch page.
 - A note when the car has no internet (from the Store's uplink); the page loads again once it is back.
 
@@ -35,19 +45,19 @@ parked test steps in `src/docs/CAR-DAY-SAFETY.md`).
 One install, from this source alone; RideTube's own source is not needed.
 
 1. Add this repo as a source (the repo's README, "Install an app").
-2. Pick **RideTube Plus** (version 0.6.73), Install. The Store installs what it needs first, from this source:
+2. Pick **RideTube Plus** (version 0.6.74), Install. The Store installs what it needs first, from this source:
    **Node.js 22** (`jap-node22`, unpacked on the unit as it installs), then the **RideTube service**
-   (`jap-ridetube-d` 0.5.81), then the app, which the head unit builds from `src/` with its own oap-sdk. The
+   (`jap-ridetube-d` 0.5.82), then the app, which the head unit builds from `src/` with its own oap-sdk. The
    renderer, the controller gate, `mgu-deploy` and `mgu-python` come from the Store's own and its default
    `cauliflowermossgrape/idrive7-apps` source, as for every app here (keep those sources).
 3. If the Store shows the RideTube service as pending, restart the head unit (Store, Restart head unit): a new
    tool's service starts once the unit's restart list has it, which the unit reads when it starts.
 
-**From 0.6.72 or 0.6.71:** the Store shows updates for RideTube Plus (to 0.6.73) and the RideTube service (0.5.80 or
-0.5.8 to 0.5.81). Update RideTube Plus: the Store updates the service first (the app requires 0.5.81), then the app.
-The service's install check, which also speaks a word with the speech files, runs at the head unit's next start; if
-it fails there, the service before comes back and the app goes on without what needs 0.5.81 (Collect logs for
-Claude; from 0.5.8, Read aloud too).
+**From 0.6.73, 0.6.72 or 0.6.71:** the Store shows updates for RideTube Plus (to 0.6.74) and the RideTube service
+(0.5.81, 0.5.80 or 0.5.8 to 0.5.82). Update RideTube Plus: the Store updates the service first (the app requires
+0.5.82), then the app. The service's install check, which also speaks a word with the speech files, runs at the head
+unit's next start; if it fails there, the service before comes back and the app goes on without what needs 0.5.82
+(Music; from 0.5.80, Collect logs for Claude; from 0.5.8, Read aloud too).
 
 The Store lists it as RideTube Plus; on the car the app keeps the fork's own title and tile
 (`src/apps/jap_ridetube/app.json` and `icon.png`). Updates come from this repo's `main` only. To uninstall
@@ -65,7 +75,7 @@ over `/run/jap-ridetube-d/ctl.sock` and the car's media player). With both sourc
 |---|---|
 | nothing | installs all three from this source |
 | RideTube (app, service, Node) | lists this source's three as `<id>@<this source>`, refused: `jap_ridetube is already installed from ...` |
-| RideTube's service 0.5.7, its app removed | refuses RideTube Plus: `needs jap-ridetube-d 0.5.81 or newer, which no source has` (only the service's own source may update it, and it has 0.5.7). Remove the RideTube service, then install |
+| RideTube's service 0.5.7, its app removed | refuses RideTube Plus: `needs jap-ridetube-d 0.5.82 or newer, which no source has` (only the service's own source may update it, and it has 0.5.7). Remove the RideTube service, then install |
 | RideTube's Node.js 22 only | installs the service and the app from here and uses that Node.js 22 (the same program) |
 | RideTube Plus | lists RideTube's rows as `<id>@<RideTube's source>`, refused. Back to RideTube: remove RideTube Plus and its service, then install RideTube |
 
@@ -73,8 +83,8 @@ over `/run/jap-ridetube-d/ctl.sock` and the car's media player). With both sourc
 
 | Part (repo path) | Version | What it is |
 |---|---|---|
-| `apps/ridetube_plus/src` (the app) | 0.6.73 | the fork at `8aad0f6` |
-| `native/jap-ridetube-d` | 0.5.81 | the fork's service: RideTube's 0.5.8 at upstream `fbd8953` with Read aloud and Collect logs for Claude added. Its files as the tree has them; its two programs (`ytdec`, `ytdlp.pyz`) from RideTube's published 0.5.7 kit, built from the same sources; `tts/` (eSpeak NG compiled to WebAssembly with voice data for the app's ten languages, and lamejs) as the fork's `tools/build_tts.sh` builds it, 12.4 MB. RideTube publishes service 0.5.7 |
+| `apps/ridetube_plus/src` (the app) | 0.6.74 | the fork at `4b80574` |
+| `native/jap-ridetube-d` | 0.5.82 | the fork's service: RideTube's 0.5.8 at upstream `fbd8953` with Read aloud, Collect logs for Claude and Music added, and upstream's later sound fixes and cluster list (NOTICE lists the commits). Its files as the tree has them; its two programs (`ytdec`, `ytdlp.pyz`) from RideTube's published 0.5.7 kit, built from the same sources; `tts/` (eSpeak NG compiled to WebAssembly with voice data for the app's ten languages, and lamejs) as the fork's `tools/build_tts.sh` builds it, 12.4 MB. RideTube publishes service 0.5.7 |
 | `native/jap-node22` | 22.23.4 | `bin/node` of RideTube's own jap-node22, byte for byte, packed as `node.xz` (the 137 MB program is over GitHub's 100 MB file limit); its `activate` unpacks it with mgu-python's lzma and checks the size and sha256 before it moves it into place |
 
 A first install downloads about 56 MB from this repo, 69 MB at most (the app's folder 14 MB, the service's 23 MB,
@@ -93,7 +103,7 @@ to 64 MiB, and `test/ridetube_plus` fails at 60.
 
 `mgu-repo.json` lists it as a component of its own (the `apps/*` pattern excludes this folder): built by
 `src/kit/tools/build.py jap_ridetube` with the oap-sdk the Store makes in `src/oap-sdk`, which leaves
-`src/dist/jap_ridetube@<version>.tgz`; it requires `jap-ridetube-d` 0.5.81, `mgu-render` 0.6.11 and `mgu-inputgate`
+`src/dist/jap_ridetube@<version>.tgz`; it requires `jap-ridetube-d` 0.5.82, `mgu-render` 0.6.11 and `mgu-inputgate`
 1.0.0. Its `build.shared` names its own `src/`, so an install downloads this folder only, not the whole repo (that needs
 Store 0.8.40 or newer; an older Store reads the whole repo, about 56 MiB, for every install). The
 folder is not named `jap_ridetube` on purpose: the Store builds an app whose folder is named for its id under

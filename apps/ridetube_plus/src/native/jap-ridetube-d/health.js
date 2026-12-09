@@ -55,7 +55,8 @@ function fetcherCheck(d, ms, put) {
     return new Promise(function (resolve, reject) {
         const clk = d.certTime();
         const px = !!d.proxySetting();   // set (or wrong) in the Store, and on in RideTube: the rows say so
-        const child = d.spawnFetchUid(d.opts.fetcher, ['check', '--json', '--cache-dir', d.opts.cacheDir, '--lease', d.opts.leaseFile].concat(clk ? ['--no-cert-time'] : []));
+        const pyz = d.pyzArgs();   // the yt-dlp the fetches load (an update), not always the service's own
+        const child = d.spawnFetchUid(d.opts.fetcher, ['check', '--json', '--cache-dir', d.opts.cacheDir, '--lease', d.opts.leaseFile].concat(clk ? ['--no-cert-time'] : [], pyz));
         let size = 0, lastErr = '', done = false;
         const kill = function () { try { child.kill('SIGKILL'); } catch (e) { /* gone */ } };
         const t = setTimeout(function () { kill(); reject(new Error('no answer in ' + Math.round(ms / 100) / 10 + ' s')); }, ms);
@@ -70,7 +71,7 @@ function fetcherCheck(d, ms, put) {
             const ok = o.ok === true, info = phrase(o.info);
             if (o.name === 'ytdlp') {
                 const v = /^[\w.+-]{1,32}$/.test(String(o.version)) ? String(o.version) : null;
-                put('ytdlp', ok && !!v, ok && v ? 'yt-dlp ' + v + ' (bundled)' : 'yt-dlp does not load: ' + info);
+                put('ytdlp', ok && !!v, ok && v ? 'yt-dlp ' + v + (pyz.length ? ' (updated)' : ' (bundled)') : 'yt-dlp does not load: ' + info);
             } else if (o.name === 'dns') {
                 put('dns', ok, info === 'looked up by the proxy' && ok ? 'youtube.com is looked up by the Store\'s proxy'
                     : ok ? 'youtube.com resolves through the uplink DNS' : 'DNS for youtube.com: ' + info + (px ? ' (the Store\'s proxy)' : ''));

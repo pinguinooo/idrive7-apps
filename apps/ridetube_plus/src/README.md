@@ -4,9 +4,10 @@
 
 A local fork of RideTube for one BMW G01 X3 (iDrive 7), modified 2026-11-27. Upstream: `JustAnotherPU/ridetube` at
 commit `fbd895390e56c15d42774b4ad6e34e9ad7e3b58a` (main, 2026-11-26, "README: link the write-up"), app 0.6.7. This
-repository has no remote and is not published. App version 0.6.73, app id `jap_ridetube` (kept: the service
-`jap-ridetube-d` only answers that id). Service: upstream's works for everything but Read aloud and Collect logs for
-Claude, which need this fork's `jap-ridetube-d` 0.5.81 (upstream 0.5.8 plus `say` / `hush` and `collect_logs`).
+repository has no remote and is not published. App version 0.6.74, app id `jap_ridetube` (kept: the service
+`jap-ridetube-d` only answers that id). Service: upstream's works for everything but Read aloud, Collect logs for
+Claude and Music, which need this fork's `jap-ridetube-d` 0.5.82 (upstream 0.5.8 plus `say` / `hush`, `collect_logs`
+and `music` / `play` `audio`).
 
 What changed against upstream:
 
@@ -56,6 +57,32 @@ What changed against upstream:
   `apps/jap_ridetube/carlogs.js`, `native/jap-ridetube-d/carlogs.js` (`collect_logs` in `ytd.js`); tests:
   `kit/tools/test_ridetube.js` and idrive7-apps' `test/ridetube_plus/carlogs*.test.js`. Steps:
   [docs/CAR-DAY-SAFETY.md](docs/CAR-DAY-SAFETY.md), "Collect logs from the car".
+- **Music** (2026-12-09, a chip after Home and a menu entry; this fork's service 0.5.82, cap `music`): YouTube Music's
+  catalogue inside the app. Search music (the HMI's keyboard, under Typing while driving), Liked songs, the account's
+  playlists and mixes, a search's songs, albums and artists; an album, an artist, a playlist or a mix opens as its
+  songs. A song plays the sound only (no picture and no video fetched, so no picture rule): `ytfetch.py --audio-only`
+  writes a tagged `audio.m4a` and the car's own media player plays it, as a video's sound, so the media screen, the
+  cluster's title and the steering wheel's next and previous work as they do for videos. The player is the audio-only
+  view titled Music (previous / next song, the bar seeks, Repeat, Up next). A list plays on by itself, the app shown or
+  hidden, then YouTube Music's radio after the last song; a song YouTube refuses shows why and the next plays (three in
+  a row stop). What works anonymously and was proven against music.youtube.com on 2026-12-09: search, albums,
+  artists, radio, and playing free songs (AAC or Opus, no DRM). Unproven until the car: Liked songs and mixes with the
+  car's TV sign-in (its token on YouTube Music's web client may be refused; the page says so for mixes). Not possible
+  or not built: Premium audio (256 kbps), tracks limited to Music Premium or a region, the account's own uploads,
+  downloading songs, YouTube Music's own history (plays go to the account's YouTube history as videos do). Labels say
+  plain "Music", no YouTube Music artwork. Code: `apps/jap_ridetube/music.js`, `main.js` (`play`, `songNext`,
+  `relatedNext`, `drawPodcast`), `yt.js` (`musicSearch`, `openMusic`, `loadRadio`, `loadMixes`, `ev_music`),
+  `native/jap-ridetube-d/ytmusic.js`, `ytd.js` (`music`, `play` `audio`, Liked songs `LM`), `ytfetch.py --audio-only`;
+  tests: `kit/tools/test_ridetube.js` (Music), `native/jap-ridetube-d/test/test_ytd.js`, `test/test_ytfetch.py`,
+  `tools/test_sequences.js`, `tools/mutate_music.py`; screens: `tools/shoot.js` 20 to 29. Steps:
+  [docs/CAR-DAY-SAFETY.md](docs/CAR-DAY-SAFETY.md), Step J.
+- **From upstream** (2026-12-09, cherry-picked from RideTube after this fork's base, authors kept): the sound fixes
+  after a pause, a resume or a call (`d4454aa`, `5281ec8`, `4bbb808`, `d4c3fd4`), the volume pill's 0-100 visual volume
+  (#27, `494f19a`), Korean atlases in pieces (#28, `a0bc78e`, `0151c37`), the cluster's and head-up display's list of
+  the video playing and the next 5 (#25, `acfca42`, resolved by hand onto Music) and the touchpad pointer over a
+  full-screen video (`578589b`, the kit `display.js` part only). Not taken: the Comments / Gemini side pane, Polish,
+  upstream's docs and version bumps. "Music" shows once in the car's menu, and Liked songs show artists without
+  " - Topic". Tests: `tools/mutate_upstream.py`; CHANGELOG, 0.6.74.
 - The app's title on the car is "YouTube".
 
 Not possible on iDrive 7: a separate source named "YouTube" in the car's Media menu. Apps cannot register a new

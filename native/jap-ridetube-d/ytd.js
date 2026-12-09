@@ -1,7 +1,7 @@
 'use strict';
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Modified 2026-11-27 and 2026-12 in a local fork of RideTube (Read aloud: say / hush, tts.js; Collect logs for Claude:
-// collect_logs, carlogs.js; version 0.5.81): README.md, This fork.
+// collect_logs, carlogs.js; version 0.5.81; Music: music, ytmusic.js, play {audio: true}, 2026-12-09, version 0.5.82): README.md, This fork.
 // jap-ridetube-d daemon (RideTube): plays a video on the MGU. Audio goes through BMW's
 // MediaPlayer over SOME/IP, video through
 // ytdec, paced by the MediaPlayer clock. The app talks to it on /run/jap-ridetube-d/ctl.sock (JSON
@@ -11,6 +11,8 @@
 // 0.5.0: downloads (library / download / remove, cache/saved/<id>): kept until removed, played with no network.
 // 0.5.80 (local fork): say{text, lang} / hush (cap say): Read aloud, the text spoken through the car's player (tts.js).
 // 0.5.81 (local fork): collect_logs (cap carlogs): Collect logs for Claude, the car's logs read-only to a phone once (carlogs.js).
+// 0.5.82 (local fork): music{op} (cap music): YouTube Music's catalogue (ytmusic.js); play{audio: true}: a song as audio only
+// (ytfetch.py --audio-only, no ytdec, no window, no position kept), state{audio: true} while one is current.
 // It never exits on its own: a stray exception is logged, audio is released, it goes idle.
 const fs = require('fs');
 const path = require('path');
@@ -30,14 +32,15 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 const VIDEO_DIR_MODE = 0o711;
 // thumb.rgba length -> [w, h]: 160x90 in caches from older proxies, 320x180 since 0.1.6
 const THUMB_SIZES = { 57600: [160, 90], 230400: [320, 180] };
-const VERSION = '0.5.81';   // component.json's (test_ytd.js checks): sent with a log report
+const VERSION = '0.5.82';   // component.json's (test_ytd.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
-const BUILT = '2026-12-06';
+const BUILT = '2026-12-09';
 // what `hello` says this build answers for real. The frozen names: health, related, hist (feed hist|liked), ytdlp,
 // remote, proxy, stream, download (library, download, remove, auto_download). A package adds its name here (through the integrator) once its command works
 // carlogs (this local fork, 2026-12): collect_logs, the car's logs gathered read-only and served once to a phone (carlogs.js)
-const CAPS = ['related', 'hist', 'health', 'remote', 'ytdlp', 'download', 'proxy', 'loop', 'carlogs'];
+// music (this local fork, 2026-12-09): music{op} (ytmusic.js) and play{audio: true}
+const CAPS = ['related', 'hist', 'health', 'remote', 'ytdlp', 'download', 'proxy', 'loop', 'carlogs', 'music'];
 const LANG_RE = /^[a-z]{2}$/, REGION_RE = /^[A-Z]{2}$/;   // hello's lang ("ru") and region ("RU")
 // the log relay (send_logs posts <REPORT_URL>/v1/report): the only place reports go. MGU_YT_REPORT_URL or opts.reportUrl override it
 const REPORT_URL = 'https://ridetube-logs.ridetube-relay.workers.dev';
@@ -98,7 +101,9 @@ function defaults() {
         skip: ['sponsor', 'selfpromo', 'interaction', 'intro'], // SponsorBlock categories skipped (the play's own `skip` wins)
         sbCategories: ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'music_offtopic'], // looked up, sent in extras  // a prefetched stream lookup is used this long (ytfetch: 30 min, URLs: ~6 h)
         headMarginMs: 1500,  // on the head file: wait for audio.m4a this close to the head's end
+        tickGapMaxMs: 2000,  // no player time for longer = the car holds our sound: the clock stays where the times stopped
         audioRetryMs: 1000,  // the audio start (connect + playFile) failed: tried once more after this
+        audioBusyWaitsMs: [1000, 2000, 3000, 4000],   // the car refused the route (E_NOT_POSSIBLE): asked again after each
         underrunWaitMs: 500, // the player ran dry (underrun): started again at the clock after this
         unplayableWaitMs: 2000, // ITEM_UNPLAYABLE before the first tick: the file given to the player once more after this
         thumbMax: 150,
@@ -221,12 +226,21 @@ function readMeta(dir, id) {
         return { id: id, title: m.title || id, channel: m.channel || '', duration_s: m.duration_s || null };
     } catch (e) { return { id: id, title: id, channel: '', duration_s: null }; }
 }
+// play's `next` from the app -> [{id, title, channel}]: video ids only, at most HUD_NEXT, the texts one line of 200 at most
+const HUD_NEXT = 5;
+const hudText = (s) => String(s === undefined || s === null ? '' : s).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 200);
+function hudNext(next) {
+    return (Array.isArray(next) ? next : []).filter((x) => x && typeof x === 'object' && isVid(x.id)).slice(0, HUD_NEXT)
+        .map((x) => ({ id: x.id, title: hudText(x.title) || x.id, channel: hudText(x.channel) }));
+}
 // enough to start without a fetch. No video.h264.part: play() stops any fetcher first, so a .part is a
 // dead fetch's leftover that would never complete (fetched again instead)
 function isPlayable(dir) {
     const has = (n) => fs.existsSync(path.join(dir, n));
     return has('audio.m4a') && !has('audio.m4a.part') && has('index.bin') && has('video.h264');
 }
+// an audio-only play's: audio.m4a whole (a song needs nothing else)
+function hasAudio(dir) { return fs.existsSync(path.join(dir, 'audio.m4a')) && !fs.existsSync(path.join(dir, 'audio.m4a.part')); }
 function isReady(dir) {
     let names;
     try { names = fs.readdirSync(dir); } catch (e) { return false; }
@@ -958,6 +972,7 @@ Account.prototype.playlists = async function () {
 Account.prototype.playlist = function (id) {
     if (!isPl(id)) { this.emit({ ev: 'playlist', id: String(id), error: 'bad playlist' }); return Promise.resolve(); }
     if (/^RD/.test(id)) return this.mix(id);
+    if (id === 'LM') return this.liked();
     return this.browseEv({ ev: 'playlist', id: id }, 'VL' + id, (j) => ({ title: playlistTitle(j), items: feedItems(j).slice(0, PLAYLIST_MAX) }), 0, PLAYLIST_MAX);
 };
 // A Mix (RD + the video it grew from: a saved "Mix - ..." in Playlists) has no browse page (VLRD... -> 400, seen on the
@@ -979,6 +994,41 @@ Account.prototype.mix = async function (id) {
         this.emit(Object.assign({}, head, { title: typeof pl.title === 'string' ? pl.title : '', items: shelf ? feedItems(shelf).slice(0, PLAYLIST_MAX) : [] }));
     } catch (e) {
         if (!e.signedOut) this.log('playlist: ' + e.message);
+        this.emit(Object.assign({}, head, { error: e.signedOut ? 'signed out' : e.noUid ? e.message : 'feed offline' }));
+    }
+    return undefined;
+};
+// Liked songs (LM, Music, 0.5.82): the TV client's own playlist VLLM first (page by page), else YouTube Music's
+// FEmusic_liked_videos with the same token (its first page; shortcut: no continuation read, add it if the car shows a
+// short list). Both unproven with a TV token on 2026-12-09: each status is logged. Items carry music: true.
+Account.prototype.liked = async function () {
+    const head = { ev: 'playlist', id: 'LM' }, g = this.gen, ym = require('./ytmusic.js');
+    const gone = () => { if (g !== this.gen) throw Object.assign(new Error('signed out'), { signedOut: true }); };
+    const asMusic = (x) => Object.assign({}, x, { channel: ym.topic(x.channel), music: true });
+    try {
+        let tok = await this.token(false), r = await this.browse('VLLM', tok);
+        if (r.status === 401) r = await this.browse('VLLM', tok = await this.token(true));
+        gone();
+        let line = 'music liked: tvhtml5 VLLM ' + r.status, title = '', items = [];
+        if (r.status === 200 && r.j) {
+            const pages = await this.morePages(r.j, tok, PLAYLIST_MAX);
+            gone();
+            title = playlistTitle(r.j);
+            items = feedItems(pages).slice(0, PLAYLIST_MAX);
+        }
+        if (!items.length) {
+            const ask = (t) => this.json('POST', ym.MUSIC_URL + 'browse?prettyPrint=false', { context: { client: ym.client(this.client().hl, this.client().gl) }, browseId: 'FEmusic_liked_videos' }, { Authorization: 'Bearer ' + t });
+            let w = await ask(tok = await this.token(false));
+            if (w.status === 401) w = await ask(tok = await this.token(true));
+            gone();
+            line += ', web_remix FEmusic_liked_videos ' + w.status;
+            if (w.status === 200 && w.j) items = ym.likedRows(w.j);
+            else if (r.status !== 200) { this.log(line); throw new Error('liked songs refused'); }
+        }
+        this.log(line + ' ' + items.length + ' items');
+        this.emit(Object.assign({}, head, { title: title, items: items.map(asMusic) }));
+    } catch (e) {
+        if (!e.signedOut && !/refused/.test(e.message)) this.log('music liked: ' + e.message);
         this.emit(Object.assign({}, head, { error: e.signedOut ? 'signed out' : e.noUid ? e.message : 'feed offline' }));
     }
     return undefined;
@@ -1242,7 +1292,7 @@ Audio.prototype.dropLeftovers = async function () {
     const ours = (Array.isArray(list) ? list : []).filter((c) => c && c.sourceID === SOURCE_ID);
     for (const c of ours) {
         const r = await this.cc.callMethod('disconnect', { mainConnectionID: c.mainConnectionID }, 5000).catch((e) => String(e));
-        this.opts.log('leftover connection ' + c.mainConnectionID + ' disconnect ' + JSON.stringify(r));
+        this.opts.log('leftover connection ' + c.mainConnectionID + (c.connectionState ? ' (' + c.connectionState + ')' : '') + ' disconnect ' + JSON.stringify(r));
     }
     return ours.length;
 };
@@ -1255,18 +1305,34 @@ Audio.prototype.play = function (file) {
 Audio.prototype.playNow = async function (file) {
     await this.init();
     await this.waitAvailable();
-    const r = await this.cc.callMethod('connect', { sourceID: SOURCE_ID, sinkID: SINK_ID }, 5000);
-    this.opts.log('connect ' + JSON.stringify(r));
+    const connect = async () => {
+        const x = await this.cc.callMethod('connect', { sourceID: SOURCE_ID, sinkID: SINK_ID }, 5000);
+        this.opts.log('connect ' + JSON.stringify(x));
+        return x;
+    };
+    let r = await connect();
+    if (r && r.amError === 'E_ALREADY_EXISTS') {
+        // 7CHD6S: after a pause the car kept our source on a connection of its own, and playFile on it played nothing
+        // until the user played again (a fresh connect): so that connection goes and ours is made anew
+        await this.dropLeftovers();
+        r = await connect();
+    }
     if (!r || (r.amError !== 'E_OK' && r.amError !== 'E_ALREADY_EXISTS')) throw new Error('audio connect: ' + (r && r.amError));
     this.connId = r.mainConnectionID;
     if (this.connId === undefined || this.connId === null) this.connId = -1; // id unknown: release sweeps by source
+    await this.beforePlayFile();
     const p = await this.mp.callMethod('playFile', { path: file, languageCode: 7695972 }, 5000);
     this.opts.log('playFile ' + JSON.stringify(p));
     if (!p || p.EntError !== 'OK') throw new Error('playFile: ' + (p && p.EntError));
 };
+// the daemon's hook run just before each playFile (the cluster's list, Daemon.hudList); never fails a play
+Audio.prototype.beforePlayFile = function () {
+    if (typeof this.preList !== 'function') return Promise.resolve();
+    return Promise.resolve().then(() => this.preList()).catch((e) => this.opts.log('before playFile: ' + (e && e.message || e)));
+};
 // playFile again on the live connection: after a STOP the player needs the file, not PLAY
 Audio.prototype.replay = function (file) {
-    const p = this.mp.callMethod('playFile', { path: file, languageCode: 7695972 }, 5000).then((r) => {
+    const p = this.beforePlayFile().then(() => this.mp.callMethod('playFile', { path: file, languageCode: 7695972 }, 5000)).then((r) => {
         this.opts.log('replay ' + JSON.stringify(r));
         if (!r || r.EntError !== 'OK') throw new Error('playFile: ' + (r && r.EntError));
     });
@@ -1432,6 +1498,9 @@ function Daemon(o) {
         state: (v) => this.onPlayerState(v),
         error: (v) => this.onPlaybackError(v)
     });
+    // a Read aloud clip gets no list (createPlaylist is for the video or song); the replay after it sends the list again
+    this.audio.preList = () => (this.speech ? undefined : this.hudList());
+    this.hudOff = false;   // the player refused the list once (older firmware): not asked again until a restart
     this.childFetch = !this.opts.ytRequest;
     if (this.childFetch) this.opts.ytRequest = (m, u, h, b, t) => this.fetch({ method: m, url: u, headers: h, body: b, timeoutMs: t });
     this.fetchUid = null;
@@ -1447,6 +1516,7 @@ function Daemon(o) {
         cacheDir: this.opts.cacheDir, trustUid: this.opts.mgrUid
     });
     this.account = new Account(this.opts, (o) => this.emit(o), () => tvClient(this.hl, this.gl));
+    this.musicApi = new (require('./ytmusic.js').Music)(this.opts, (o) => this.emit(o), this.account, () => ({ hl: this.hl, gl: this.gl }));
 }
 // the fetch uid (picked on first need; none: an error naming why, never a crash)
 Daemon.prototype.uid = function () {
@@ -1563,6 +1633,7 @@ Daemon.prototype.positions = function () {
 Daemon.prototype.savePos = function (force) {
     const c = this.cur;
     if (!c || !this.total || (this.head || this.headFile) && !c.durationMs) return;   // (the head's own ~60 s total is no length)
+    if (c.audioOnly) return;   // a song (Music): no place kept, never in Continue watching
     if (!force && Date.now() - (this.posAt || 0) < 15000) return;
     this.posAt = Date.now();
     const p = this.positions(), m = readMeta(c.dir, c.id);
@@ -2085,7 +2156,8 @@ Daemon.prototype.onLine = function (line) {
     case 'ytdlp': return typeof m.auto === 'boolean' ? this.setYtdlpAuto(m.auto) : this.sendYtdlp();
     case 'search': return this.search(m.q);
     case 'thumb': return this.thumb(m.id);
-    case 'play': return this.play(m.id, m.rect, !!m.fill, m.at, m.quality, m.skip, undefined, m.noUpscale === true);
+    case 'play': return this.play(m.id, m.rect, !!m.fill, m.at, m.quality, m.skip, undefined, m.noUpscale === true, m.audio === true, m.next);
+    case 'music': return this.musicApi.run(m);   // local fork 0.5.82 (cap music): ytmusic.js
     case 'pause': if (this.speech) this.hush('pause', false); return this.pause();   // (Read aloud ends first: say)
     case 'resume': return this.speech ? this.hush('resume', true) : this.resume();
     case 'seek': if (this.speech) this.hush('seek'); return this.seek(m.ms);
@@ -2199,6 +2271,7 @@ Daemon.prototype.sendState = function (pct) {
     const o = { ev: 'state', state: this.state, pct: pct === undefined ? (this.state === 'preparing' ? this.pct || 0 : null) : pct,
         id: this.cur ? this.cur.id : null, title: this.cur ? this.cur.title : null, buffering: this.buffering };
     if (this.ram && this.cur) o.stored = this.cur.stored || 'flash';   // WP8 (cap `stream`): where the playing video is held
+    if (this.cur && this.cur.audioOnly) o.audio = true;   // 0.5.82 (cap music): a song, audio only
     this.emit(o);
 };
 // playing ahead of the video fetched so far, while the fetcher still writes it
@@ -2635,15 +2708,19 @@ Daemon.prototype.pruneThumbs = function (tdir) {
 // restore: {ms, paused, fill, height}, a quality restart of the same video: back to ms (even under 10 s), paused if it was.
 // noUpscale: the app (0.6.6+) draws the picture into the rect itself, so ytdec may send it at the video's own size
 // (--no-upscale); an older app gets the rect-sized frame with its bars as before.
+// next: [{id, title, channel}] the app's upcoming videos (the rest of its row, shelf or playlist), for the cluster's and
+// head-up display's list (hudList); at most HUD_NEXT, kept over quality restarts.
 // Every play keeps its start in this.restart until its first tick puts it there; a pause, resume, seek (or fill) sent
 // meanwhile changes it (the last word counts), a stop or another play replaces it.
-Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, restore, noUpscale) {
+// audio (0.5.82, Music): a song as audio only: ytfetch.py --audio-only (audio.m4a, the tags, no video), no ytdec, no
+// window, no resume point asked or kept; every video path (quality, fill, restream, codec retry) leaves it alone.
+Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, restore, noUpscale, audio, next) {
     if (!isVid(id)) return this.emit({ ev: 'error', msg: 'bad id' });
     if (!/^\d{2,4}x\d{2,4}$/.test(String(rect))) rect = '1280x720';
-    const own = restore || { ms: 0, paused: false, height: qualityHeight(quality, readJson(this.opts.leaseFile)) };
+    const own = restore || { ms: 0, paused: false, height: qualityHeight(quality, readJson(this.opts.leaseFile)), id: id, audio: !!audio };
     this.restart = own;
     // no YouTube position on the tile (Continue watching): ask the account's History, 2.5 s at most, meanwhile the stop
-    const ask = !restore && this.opts.resume && !(Number(at) > 10000) && this.account.load()
+    const ask = !restore && !audio && this.opts.resume && !(Number(at) > 10000) && this.account.load()
         ? withTimeout(this.account.resumeAt(id), 2500, 'history').catch((e) => { this.log('resume: ' + e.message); return 0; }) : null;
     await Promise.all([this.stop(null), this.stopDownload()]);   // playing always wins: a download starts again later
     if (this.restart !== own) return undefined;   // stopped, or replaced, while the one before stopped
@@ -2658,24 +2735,25 @@ Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, resto
     const mb = readFetchFile(path.join(dir, 'meta.json'), (n) => n <= META_MAX);
     let chapters;
     try { chapters = mb ? JSON.parse(mb.toString('utf8')).chapters : undefined; } catch (e) { /* none */ }
-    this.cur = { id: id, title: meta0.title, durationMs: meta0.duration_s > 0 ? meta0.duration_s * 1000 : undefined, dir: dir, rect: rect, fill: fill, noUpscale: !!noUpscale, gen: gen, height: qualityHeight(quality, readJson(this.opts.leaseFile)),
-        skip: Array.isArray(skip) ? skip.filter((x) => typeof x === 'string') : null, chapters: chapters };
+    this.cur = { id: id, title: meta0.title, durationMs: meta0.duration_s > 0 ? meta0.duration_s * 1000 : undefined, dir: dir, rect: rect, fill: fill, noUpscale: !!noUpscale, gen: gen, height: restore ? qualityHeight(quality, readJson(this.opts.leaseFile)) : own.height,
+        skip: Array.isArray(skip) ? skip.filter((x) => typeof x === 'string') : null, chapters: chapters, audioOnly: !!audio, next: hudNext(next) };
     const was = this.positions()[id];
     // the furthest of where it was left here and YouTube's own position (at: another device's): seek there on the first tick
-    if (!restore && !own.sought) own.ms = !this.opts.resume ? 0 : Math.max(was && !was.done && was.ms > 10000 ? was.ms : 0, Number(at) > 10000 ? Math.floor(Number(at)) : 0);
+    if (!restore && !own.sought) own.ms = !this.opts.resume || audio ? 0 : Math.max(was && !was.done && was.ms > 10000 ? was.ms : 0, Number(at) > 10000 ? Math.floor(Number(at)) : 0);
     this.posAt = Date.now();
     this.pct = 0;
     this.fetchedMs = Infinity;
     this.head = null;
     this.underruns = [];   // the recoveries of the last minute (onPlaybackError)
     this.timeSent = false; // a `time` of this play went out (onTime)
+    this.lastTimeEv = 0;   // its first `time` goes out even right after the last play's
     this.recovering = false;
     this.headWait = false;
     this.switching = false;
     this.settle = null;
     this.fullReady = true;
     let headMs = null;
-    if (!isPlayable(dir)) {
+    if (!(audio ? hasAudio(dir) : isPlayable(dir))) {
         this.fullReady = false;
         this.setState('preparing');
         this.pruneRam([]);   // the last video's window first: its RAM is this one's
@@ -2747,22 +2825,27 @@ Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, resto
     if (this.head && this.fullReady) await this.switchToFull(); // audio.m4a came during the connect
     return undefined;
 };
-// connect + playFile, once more after a wait (BMW can refuse a route just after a disconnect: E_NOT_POSSIBLE, seen on
-// marilykinson-glitch's car); gen: the play or resume it belongs to, gone stale -> the first error, no second try
+// connect + playFile, once more after a wait. A refused route (E_NOT_POSSIBLE: just after a disconnect, seen on
+// marilykinson-glitch's car; between two videos, CBF7LX 29/11 and our X5 26/11, the car busy for longer than 1 s) is
+// asked again after each of audioBusyWaitsMs (10 s in all). gen: the play or resume it belongs to, gone stale -> the
+// error as it is, nothing asked again
 Daemon.prototype.startAudio = async function (file, gen) {
     this.headFile = path.basename(file) === 'audio.head.m4a'; // the player's file: paused on the head, onFullAudio drops `head` first
     let size = '?';
     try { size = fs.statSync(file).size; } catch (e) { /* missing: playFile says so */ }
     this.log('audio: ' + path.basename(file) + ' (' + size + ' B) to the player');
-    try {
-        return await this.audio.play(file);
-    } catch (e) {
-        if (gen !== this.gen) throw e;
-        this.log('audio start: ' + e.message + ' - again in ' + this.opts.audioRetryMs + ' ms');
-        await this.audio.release();   // (connect may have worked before playFile failed)
-        await sleep(this.opts.audioRetryMs);
-        if (gen !== this.gen) throw e;
-        return this.audio.play(file);
+    for (let n = 0; ; n++) {
+        try {
+            return await this.audio.play(file);
+        } catch (e) {
+            if (gen !== this.gen) throw e;
+            const wait = /E_NOT_POSSIBLE/.test(e.message) ? this.opts.audioBusyWaitsMs[n] : n === 0 ? this.opts.audioRetryMs : undefined;
+            if (wait === undefined) throw e;
+            this.log('audio start: ' + e.message + ' - again in ' + wait + ' ms');
+            await this.audio.release();   // (connect may have worked before playFile failed)
+            await sleep(wait);
+            if (gen !== this.gen) throw e;
+        }
     }
 };
 // audio.m4a is complete. On the head: switch now; paused: resume() switches (as after a STOP mid-file)
@@ -2796,12 +2879,16 @@ Daemon.prototype.switchToFull = async function () {
     this.head = null;
     this.sawPlay = false;
     this.log('audio: head -> full at ' + this.elapsed);
+    // no times for a while = the car's player holds our sound (a call, a nav prompt): the file waits there and our
+    // setTime is kept for when the sound comes back, so the place is where the times stopped (sampled before the
+    // playFile, whose own reply can be slow while the times are dropped as the restart's)
+    const held = Date.now() - this.lastTickAt > this.opts.tickGapMaxMs;
     let target;
     try {
         await this.audio.replay(path.join(this.cur.dir, 'audio.m4a'));
         this.headFile = false;
         if (gen !== this.gen) return undefined;
-        target = this.elapsed + (Date.now() - this.lastTickAt);
+        target = held ? this.elapsed : this.elapsed + (Date.now() - this.lastTickAt);
         if (this.total) target = Math.min(target, Math.max(0, this.total - 1000));
         await this.audio.seek(target);
     } catch (e) {
@@ -2840,8 +2927,8 @@ Daemon.prototype.waitFull = function (ms) {
 // {ms, videoOnly} for a restream (the video again from ms). 'again' keeps the play's way (streaming or whole).
 Daemon.prototype.fetchVideo = function (id, dir, how, at) {
     return new Promise((resolve, reject) => {
-        const again = how === 'again', c = this.cur;
-        const stream = at ? true : again ? !!c.stream : !this.isSaved(id);
+        const again = how === 'again', c = this.cur, audioOnly = !!c.audioOnly;   // (a song: the audio alone, never a stream)
+        const stream = !audioOnly && (at ? true : again ? !!c.stream : !this.isSaved(id));
         const vram = stream && this.ram ? path.join(this.ram, id) : null, win = path.join(dir, 'win');
         const startMs = at ? at.ms : (!again && this.restart ? Math.floor(this.restart.ms) || 0 : (again ? this.elapsed : 0));
         if (!again) {
@@ -2859,14 +2946,14 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
         }
         let info = !how && this.freshInfo(id) ? ['--info', this.infoFile(id)] : [];
         if (at) info = ['--info', path.join(dir, 'stream-info.json')];   // the first fetch's lookup (it looks up again when stale)
-        const sargs = !stream ? [] : ['--stream', this.opts.streamAheadMs + ',' + this.opts.streamBehindMs]
+        const sargs = audioOnly ? ['--audio-only'] : !stream ? [] : ['--stream', this.opts.streamAheadMs + ',' + this.opts.streamBehindMs]
             .concat(vram ? ['--video-dir', vram, '--budget', String(this.opts.ramBudget)] : [], startMs > 0 ? ['--start-ms', String(startMs)] : [],
                 at && at.videoOnly ? ['--video-only'] : []);
         const child = this.spawnJob(['fetch', '--cache-dir', this.ytc(), '--height', String(this.cur.height || 720)].concat(this.avc1Only ? ['--avc1'] : [], info, sargs, this.pyzArgs(), ['--', id, dir]));
         if (child.stdin) child.stdin.on('error', () => { /* it ended: close says */ });
         this.fetcher = child;
         this.preparing = id;
-        this.fetchedMs = stream ? startMs : 0;
+        this.fetchedMs = audioOnly ? Infinity : stream ? startMs : 0;   // (no video to wait for: never buffering on it)
         if (stream) { c.stream = true; c.lowMs = startMs; c.fedMax = startMs; }
         let audio = again && this.fullReady, head = null, done = false, started = again, err = null, ytdecAgain = again;
         const pct = (p) => {
@@ -2874,7 +2961,7 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
             if (p !== this.pct && this.state === 'preparing') { this.pct = p; this.sendState(); }
         };
         const check = () => {
-            if (!started && (audio || head !== null) && (done || this.fetchedMs >= (c.lowMs || 0) + this.opts.startVideoMs)) { started = true; resolve(audio ? null : head); }
+            if (!started && (audio || head !== null) && (audioOnly || done || this.fetchedMs >= (c.lowMs || 0) + this.opts.startVideoMs)) { started = true; resolve(audio ? null : head); }
         };
         const end = (why) => {
             if (child === this.fetcher) {
@@ -3153,6 +3240,9 @@ Daemon.prototype.resume = async function () {
     this.lastProgress = Date.now(); this.played = 0;
     this.setState('playing');
     if (this.headWait) return; // still past the head: ytdec and the player stay paused until the switch
+    // paused past the head before its first tick (a deep resume, HKYYWJ 2026-11-28): the head replayed there got a setTime
+    // past its end, then ITEM_UNPLAYABLE. Wait for audio.m4a as a seek there would
+    if (this.head && this.stoppedAt > this.head.ms - this.opts.headMarginMs) return this.waitFull(this.stoppedAt);
     if (this.stoppedAt !== null && this.stoppedAt !== undefined) return this.replayAt('resume'); // the player stopped mid-file
     this.toYtdec('resume');
     await this.audio.button('PLAY');
@@ -3405,7 +3495,7 @@ Daemon.prototype.setVideo = function (on) {
 // zoom while playing: ytdec again at the clock with the other mode (the sound plays on)
 Daemon.prototype.setFill = function (on) {
     const c = this.cur;
-    if (!c || c.fill === on) return;
+    if (!c || c.audioOnly || c.fill === on) return;   // (a song has no picture)
     c.fill = on;
     if (!this.child) return; // the next ytdec takes it
     this.killYtdec();
@@ -3415,7 +3505,10 @@ Daemon.prototype.setFill = function (on) {
 // if it was. A restart already under way carries its place and mode over; the last quality asked wins.
 Daemon.prototype.requality = async function (quality) {
     const c = this.cur, h = qualityHeight(quality, readJson(this.opts.leaseFile)), was = this.restart;
-    if (!c || c.stopped || h === (was ? was.height : c.height)) return undefined;
+    // a new play under way while the one before is still cur (its stop awaits the player): the quality is the new play's,
+    // never a restart of the one before (which cancelled the new play; 2026-12-09, test_sequences audio-play-quality). A song takes none
+    if (was && !was.restore && was.id && (!c || was.id !== c.id)) { if (!was.audio) was.height = h; return undefined; }
+    if (!c || c.stopped || c.audioOnly || h === (was ? was.height : c.height)) return undefined;   // (a song: audio only, no quality)
     if (this.isSaved(c.id) && isReady(c.dir)) return undefined;   // a download keeps its file (and plays offline)
     return this.refetch(quality, h);
 };
@@ -3428,7 +3521,7 @@ Daemon.prototype.refetch = async function (quality, h) {
     await this.stop(null);
     if (this.restart !== restore) return undefined;   // stopped, replaced or asked again meanwhile: this one is cancelled
     this.rmTree(c.dir);
-    return this.play(c.id, c.rect, c.fill, null, quality, c.skip, restore, c.noUpscale);
+    return this.play(c.id, c.rect, c.fill, null, quality, c.skip, restore, c.noUpscale, c.audioOnly, c.next);
 };
 
 // ---- MediaPlayer events
@@ -3596,9 +3689,39 @@ Daemon.prototype.recover = async function () {
     }
 };
 
+// ---- the cluster's and head-up display's list
+// What the instrument cluster and the head-up display list for the media source (else "No entries"): the video playing,
+// then the app's upcoming ones (play's `next`). Given to the player just BEFORE each playFile (Audio.beforePlayFile):
+// createPlaylist while it plays stops the sound (seen on the car). The combined-list mode is set once per player proxy.
+// A player without createPlaylist (the built-in description, older firmware) or that refuses it: logged once, the list
+// is not asked again until the service restarts, and playback goes on as before.
+// The head-up display's top line, "Online source", is the car's own label for this player slot: setDeviceInfoName was
+// answered OK but left deviceInfo's name empty (type INT_MASS_STORAGE, set by the player), so RideTube does not set it.
+Daemon.prototype.hudList = async function () {
+    const mp = this.audio.mp, c = this.cur;
+    if (!mp || !c || this.hudOff) return;
+    const meta = readMeta(c.dir, c.id);
+    const item = (pos, id, title, channel) => ({ pos: pos, id: Buffer.from(id, 'ascii'),
+        metadata: [{ key: 'TITLE', value: { stringValue: title } }, { key: 'ARTIST', value: { stringValue: channel } }] });
+    const list = [item(0, c.id, hudText(meta.title !== c.id ? meta.title : c.title || c.id) || c.id, c.audioOnly ? hudText(meta.channel).replace(/ - Topic$/, '') : hudText(meta.channel))]
+        .concat((c.next || []).map((x, i) => item(i + 1, x.id, x.title, x.channel)));
+    const ok = (what, r) => { if (r && r.EntError && r.EntError !== 'OK') throw new Error(what + ' ' + r.EntError); };
+    try {
+        ok('createPlaylist', await mp.callMethod('createPlaylist', { newPlaylist: list }, 3000));
+        if (this.audio.hudMode !== mp) {
+            ok('setCombiListMode', await mp.callMethod('setCombiListMode', { combiListMode: 'COMPLETE_PLAYLIST' }, 3000));
+            this.audio.hudMode = mp;
+        }
+    } catch (e) {
+        this.hudOff = true;
+        this.log('cluster list: off (' + (e && e.message || e) + ')');
+    }
+};
+
 // ---- ytdec
 Daemon.prototype.spawnYtdec = function (seekMs) {
     const c = this.cur;
+    if (c.audioOnly) return undefined;   // a song: no picture, no ytdec (its seek, pause, loop and watchdog need none then)
     const args = ['--dir', c.vdir || c.dir, '--rect', c.rect];
     if (c.fill) args.push('--fill');
     if (c.noUpscale) args.push('--no-upscale');

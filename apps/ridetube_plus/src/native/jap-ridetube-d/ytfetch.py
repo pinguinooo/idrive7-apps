@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """jap-ridetube-d on-car fetcher: yt-dlp (from ytdlp.pyz) + streaming fMP4 -> Annex-B and WebM -> VP9 frames, MGYI demuxers.
 
-  ytfetch.py fetch <id> <dir> --cache-dir <d> [--height 720] [--avc1] [--node P] [--lease P] [--pyz P]
+  ytfetch.py fetch <id> <dir> --cache-dir <d> [--height 720] [--avc1] [--audio-only] [--node P] [--lease P] [--pyz P]
   ytfetch.py extract <id> <info.json> --cache-dir <d> [...]
   ytfetch.py serve --cache-dir <d> [...]
   ytfetch.py check [<id>] --cache-dir <d> [--avc1] [--uid N] [--node P] [--lease P] [--pyz P] [--json]
@@ -16,6 +16,8 @@ Video: VP9 (webm, profile 0) when there is one at the height step, else H.264; -
 holds raw VP9 frames and index.bin says so (codec "VP9 " at offset 20; zero = H.264). A VP9 stream it cannot read is
 error "vp9: ..." (the daemon fetches again with --avc1).
 fetch --info <f>: the extraction extract wrote there (if fresh), not a new one: ~2.5 s less on the car.
+fetch --audio-only (Music; modified 2026-12-09 in a local fork of RideTube: README.md, This fork): meta.json and
+audio.m4a (its head too) with the tags, the artist as ©ART; no video, then done. Not with --stream.
 serve: loads yt-dlp (~1.2 s on the car), prints {"ev":"warm"}, then runs the one argv list read from stdin.
 check is the owner's self-test, run as root over ssh (it drops to the fetch uid itself). check --json: only its
 fast probes (yt-dlp, DNS, TLS), one JSON line each: the daemon's health command runs it as the fetch uid.
@@ -72,10 +74,15 @@ def playable_codec(f, avc1=False):
 LIVE = ('is_live', 'is_upcoming', 'post_live')  # YouTube offers these as HLS only, until the live is processed
 
 
-def unplayable(info, avc1=False):
-    """Why this video can't be played, shown to the user as is; None when it can."""
+def unplayable(info, avc1=False, audio_only=False):
+    """Why this video can't be played, shown to the user as is; None when it can. audio_only: a song needs only
+    an https m4a audio format (the video codecs don't matter)."""
     if info.get('is_live') or info.get('live_status') in LIVE:
         return "Live videos can't be played yet"
+    if audio_only:
+        ok = any(f.get('ext') == 'm4a' and f.get('vcodec') == 'none' and f.get('protocol') in (None, 'https')
+                 for f in info.get('formats') or [])
+        return None if ok else 'YouTube offers this song in no format RideTube can play'
     fs = [f for f in info.get('formats') or [] if playable_codec(f, avc1)]
     if not fs:
         return 'YouTube offers this video in no format RideTube can play'
@@ -1946,6 +1953,11 @@ def fetch_stream(a, meta, plan, audio, done_a):
     return 0
 
 
+def song_artist(info, channel):
+    """a song's artist for ©ART: YouTube Music's own list, else yt-dlp's artist, else the channel, its " - Topic" off"""
+    return re.sub(r' - Topic$', '', ', '.join(info.get('artists') or []) or info.get('artist') or channel or '')
+
+
 def fetch(a):
     if not ID_RE.match(a.id):
         fail('bad id')
@@ -1963,7 +1975,7 @@ def fetch(a):
 
     ya = yt_dlp.YoutubeDL(dict(ydl_params(a, AUDIO_FMT, audio_hook),
                                outtmpl={'default': os.path.join(a.dir, 'audio.src.%(ext)s')}))
-    yv = yt_dlp.YoutubeDL(dict(ydl_params(a, video_fmt(a.height, not a.avc1)), outtmpl={'default': '-'}))
+    yv = None if a.audio_only else yt_dlp.YoutubeDL(dict(ydl_params(a, video_fmt(a.height, not a.avc1)), outtmpl={'default': '-'}))
     info = load_info(a.info, a.id, a.avc1)
     looked_up = info is None
     try:
@@ -1987,7 +1999,7 @@ def fetch(a):
         json.dump(meta, f)
     os.replace(os.path.join(a.dir, 'meta.json.tmp'), os.path.join(a.dir, 'meta.json'))
     emit(ev='meta', title=meta['title'], duration_s=meta['duration_s'], chapters=meta['chapters'])
-    why = unplayable(info, a.avc1)
+    why = unplayable(info, a.avc1, a.audio_only)
     if why:
         fail(why)
     # the tags the car's player shows (title, channel, the thumbnail as cover): the cover fetched alongside, so
@@ -2001,8 +2013,10 @@ def fetch(a):
     if not a.video_only:
         tc.start()
 
+    artist = song_artist(info, meta['channel']) if a.audio_only else meta['channel']   # a video keeps its channel
+
     def udta():
-        return tags_udta(meta['title'], meta['channel'], art['cover'])
+        return tags_udta(meta['title'], artist, art['cover'])
 
     def audio():
         try:
@@ -2026,6 +2040,10 @@ def fetch(a):
 
     if plan:
         return fetch_stream(a, meta, plan, audio, done_a)
+    if a.audio_only:
+        audio()
+        emit(ev='done')
+        return 0
 
     rfd, wfd = os.pipe()
     sys.stdout = io.TextIOWrapper(os.fdopen(wfd, 'wb'))  # yt-dlp writes outtmpl '-' to sys.stdout.buffer
@@ -2571,7 +2589,10 @@ def main(argv=None):
     ap.add_argument('--budget', type=int, default=0, help='bytes of RAM the stream may plan for (0: the tmpfs free)')
     ap.add_argument('--start-ms', type=int, default=0, help='--stream: from the fragment holding this point')
     ap.add_argument('--video-only', action='store_true', help='--stream: the audio is there already (a restart)')
+    ap.add_argument('--audio-only', action='store_true', help='fetch: the audio alone (a song), no video')
     a = ap.parse_args(argv)
+    if a.audio_only and (a.stream or a.video_only or a.video_dir):
+        fail('--audio-only goes with none of --stream, --video-only, --video-dir')
     if (a.start_ms or a.video_only or a.video_dir) and not a.stream:
         fail('--start-ms, --video-only and --video-dir go with --stream')
     global cert_time

@@ -1,5 +1,5 @@
 'use strict';
-// Modified 2026-11-27 in a local fork of RideTube (Picture while driving, a setting, on by default; YouTube-style look; no-internet note): README.md, This fork.
+// Modified 2026-11-27 in a local fork of RideTube (Picture while driving, a setting, on by default; YouTube-style look; no-internet note; 2026-12-09 Music): README.md, This fork.
 
 // Kit runtime (display.js, renderd.js, mgu.js Settings) against a stand-in mgu-render on a Unix socket: the
 // unchanged-frame skip and its keepalive, a sheet that throws, X_STATE front flips, a reconnect after a cut
@@ -384,7 +384,7 @@ function rideTubeStrings() {
     ['Settings', 'Done', 'Back', 'Version'].forEach(add);
     return [...out];
 }
-const RT_SOURCES = ['apps/jap_ridetube/main.js', 'apps/jap_ridetube/health.js', 'apps/jap_ridetube/search.js', 'apps/jap_ridetube/remote.js', 'apps/jap_ridetube/carlogs.js', 'apps/jap_ridetube/yt.js', 'apps/jap_ridetube/news.js', 'apps/jap_ridetube/app.json', 'kit/runtime/sheet.js']
+const RT_SOURCES = ['apps/jap_ridetube/main.js', 'apps/jap_ridetube/health.js', 'apps/jap_ridetube/search.js', 'apps/jap_ridetube/remote.js', 'apps/jap_ridetube/carlogs.js', 'apps/jap_ridetube/music.js', 'apps/jap_ridetube/yt.js', 'apps/jap_ridetube/news.js', 'apps/jap_ridetube/app.json', 'kit/runtime/sheet.js']
     .map((f) => fs.readFileSync(path.join(__dirname, '..', '..', f), 'utf8')).join('\n').replace(/\\(['"])/g, '$1');
 const RU = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'runtime', 'locales', 'ru.json'), 'utf8'));
 const BRAND = /^(RideTube|YouTube|720p)$/;   // names, no row (YouTube: the fork's title)
@@ -483,6 +483,42 @@ test('ko.json: complete, the same placeholders, one plural form, Korean', () => 
     });
     assert.ok(Object.keys(KO).filter((k) => /[\uac00-\ud7a3]/.test(KO[k])).length > Object.keys(KO).length * 0.9, 'mostly Korean');
 });
+test('a tall atlas (the Korean one) goes to the GPU in pieces of at most 512 rows, and draws the same', () => {
+    // mgu-render keeps every app's atlases in one shared texture (two 1024 x 4096 columns): the Korean atlas sent
+    // whole (2976 rows) found no room beside the others and every Hangul line was blank on the car
+    const os = require('os'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-pieces-')), kit = path.join(__dirname, '..', 'runtime');
+    fs.mkdirSync(path.join(dir, 'fonts'));
+    fs.readdirSync(kit).filter((f) => f.endsWith('.js') || f.endsWith('.json')).forEach((f) => fs.copyFileSync(path.join(kit, f), path.join(dir, f)));
+    fs.readdirSync(path.join(kit, 'fonts')).filter((f) => f.endsWith('.json')).forEach((f) => fs.copyFileSync(path.join(kit, 'fonts', f), path.join(dir, 'fonts', f)));
+    fs.copyFileSync(path.join(__dirname, '..', 'localization', 'fonts', 'korean.json'), path.join(dir, 'fonts', 'korean.json'));
+    fs.mkdirSync(path.join(dir, 'locales'));fs.readdirSync(path.join(kit, 'locales')).forEach((f) => fs.copyFileSync(path.join(kit, 'locales', f), path.join(dir, 'locales', f)));
+    try {
+        const fonts = require(path.join(dir, 'fonts.js')), R = require(path.join(dir, 'record.js')), { Canvas } = require(path.join(dir, 'canvas.js'));
+        const title = '자식이 잘 되는 집 확실히 엄마가 달라 37:25', f = fonts.get('label', 24, title);
+        assert.strictEqual(f.family, 'korean');assert(f.atlasH > fonts.PIECE_H, 'the atlas is tall: ' + f.atlasH);
+        const r = new R.Recorder(400, 60);r.text(title, 10, 40, 24, '#ffffff', { literal: true });
+        const used = Array.from(r.atlases).map((id) => R.atlasById(id));
+        assert(used.length >= 1 && used.every((a) => a && a.atlasH <= fonts.PIECE_H && a.alpha.length === a.atlasW * a.atlasH), 'pieces only: ' + used.map((a) => a && a.atlasH).join(','));
+        assert(used.every((a) => a !== f), 'never the whole atlas');
+        // the same pixels as drawing with the whole atlas (the software path)
+        const a = R.play(r.words(), new Canvas(400, 60)), b = new Canvas(400, 60);
+        let pen = 10;const sc = 24 / f.size;
+        for (const ch of title) { const g = fonts.glyph(f, ch); if (!g) continue; if (g[2] && g[3]) b._blit(f, g[0], g[1], g[2], g[3], pen + g[4] * sc, 40 + g[5] * sc, sc, [255, 255, 255, 255]); pen += g[6] * sc; }
+        let lit = 0, diff = 0;for (let i = 3; i < a.d.length; i += 4) { if (a.d[i]) lit++; if (Math.abs(a.d[i] - b.d[i]) > 8) diff++; }
+        assert(lit > 500, 'drawn: ' + lit);assert(diff < lit * 0.02, 'the same pixels: ' + diff + ' of ' + lit);
+        // a short atlas stays whole
+        const lat = fonts.get('label', 24, 'Home');assert.strictEqual(fonts.piece(lat, lat.glyphs[72]), lat);
+        // every kit atlas of SPLIT_OVER rows or less (all the Latin and Cyrillic ones) reaches the GPU whole, as before
+        fs.readdirSync(path.join(dir, 'fonts')).filter((x) => x.endsWith('.json') && x !== 'korean.json').forEach((x) => {
+            const d = JSON.parse(fs.readFileSync(path.join(dir, 'fonts', x), 'utf8'));
+            (d.sizes || [d]).filter((z) => z.glyphs && z.atlasH <= fonts.SPLIT_OVER).forEach((z) => {
+                const g = Object.keys(z.glyphs).map((k) => z.glyphs[k]).find((q) => q[2] && q[3]);
+                if (g) assert.strictEqual(fonts.piece(z, g), z, x + ' ' + z.atlasH + ' rows: whole');
+            });
+        });
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('ko.json: every character is in the Korean atlas a build ships, which fonts.get picks for Hangul', () => {
     const atlas = require('../localization/fonts/korean.json');
     const sizes = atlas.sizes.filter((x) => x.atlasH <= 4096);

@@ -1,5 +1,5 @@
 'use strict';
-// Modified 2026-11-27 in a local fork of RideTube (Picture and Typing while driving, Read aloud; YouTube-style look; no-internet note): README.md, This fork.
+// Modified 2026-11-27 in a local fork of RideTube (Picture and Typing while driving, Read aloud; YouTube-style look; no-internet note; 2026-12-09 Music): README.md, This fork.
 /**
  * RideTube - search and play videos through the car daemon jap-ridetube-d (ytd.js, a root service), which
  * fetches them on the car itself, plays the sound through BMW's own media player (the car's audio source)
@@ -21,6 +21,10 @@
  *           pl       the account's playlists, a grid (the first video's picture, the video count); one opens as
  *           list     its videos, a grid (the controller pushed left at the rail: back to Playlists)
  *           library  (cap download) Continue watching and On this car: the downloads, played with no network
+ *           music    (this fork, cap music, music.js) Search music, Liked songs, the playlists and mixes, a search's songs,
+ *                    albums and artists; one opens as
+ *           mlist    an album, an artist, a playlist or a mix: its songs. A song plays the sound only (no picture, no
+ *                    picture rule needed): podcast mode titled Music, the list then YouTube Music's radio playing on by itself
  *           Not signed in, on a feed page: the sign-in card, a QR code for google.com/device and the code to
  *           enter there (the daemon's TV device sign-in: it keeps the account, the app never sees a token).
  *           The page scrolls (a finger, the controller turned on the page); the controller pushed or turned onto
@@ -85,7 +89,7 @@ const { setImage } = require('./kit/record');
 const { HMI } = require('./kit/display');
 const Parked = require('./kit/parked');
 const { Touchpad, TouchMode, MODE: PAD_MODE } = require('./kit/touchpad');
-const { Ctl, Model, clock, SOCKET, FEEDS, SHELF_MAX, followStoreProxy, PICTURE, TYPING, READ, migrateSettings, drivingGate } = require('./yt');
+const { Ctl, Model, clock, SOCKET, FEEDS, SHELF_MAX, followStoreProxy, PICTURE, TYPING, READ, migrateSettings, drivingGate, songArtist } = require('./yt');
 const { spell, OPEN_MS } = require('./speller');
 
 const W = 1600, H = 520;
@@ -101,14 +105,15 @@ const PER_ROW = 4;
 let TILE_H = TH + 98;
 const HEAD_H = 50, SHELF_GAP = 30, GRID_GAP = 22;   // a tile with its text; a shelf's title row
 const VOL_MS = 2000;                                     // the volume pill shows this long after a change
-// shortcut: the car's top volume is not known yet (the first ones are logged); the bar grows past it - set it when measured
-const VOL_MAX = 40;
+const VOL_VIS_MAX = 100, VOL_RAW_MAX = 60;               // visual scale is 0..100; raw MainSink fallback starts at 60 and grows if higher
+const MSP_ENT_VOL = 44, NT_ENT_VOL = 1, NT_ACT_VOL = 91; // CommandControl MainSink visual volume property and notifications
 const OVERLAY_MS = 4000;                                 // the player's controls hide this long after a tap (playing)
 const SEARCH_MS = 8000;                                  // a search with no answer by then is an error on screen
-const SUGGEST = ['Music', 'News', 'Cars', 'Podcasts', 'Comedy', 'Trailers'];
+// (Music is its own menu entry, BTN_MUSIC; test_runtime reads this table up to its ';' at the line end)
+const SUGGEST = ['News', 'Cars', 'Podcasts', 'Comedy', 'Trailers'];
 const SLOTS = ['BTN_S1', 'BTN_S2', 'BTN_S3', 'BTN_S4', 'BTN_S5', 'BTN_S6'];
 const TABS = ['home', 'subs', 'wl', 'pl'];
-const NAMES = { home: 'Home', subs: 'Subscriptions', wl: 'Watch later', pl: 'Playlists', list: 'Playlist', results: 'Results', hist: 'History', health: 'Health check', remote: 'Phone remote', library: 'Library' };
+const NAMES = { home: 'Home', subs: 'Subscriptions', wl: 'Watch later', pl: 'Playlists', list: 'Playlist', results: 'Results', hist: 'History', health: 'Health check', remote: 'Phone remote', library: 'Library', music: 'Music', mlist: 'Music' };
 const FEED_MS = 15000;                                   // a feed with no answer by then is an error on screen
 const SIGNIN_URL = 'https://www.google.com/device';
 const APP_VERSION = String(mgu.SPEC.version).split('-')[0];   // (a localized build's "0.3.12-zh.cn.4": the release's)
@@ -176,11 +181,13 @@ mgu.run({
         // the page's loop (ctx.loop, end of run): input that comes through signals, not the kit, kicks it
         let viewLoop = null;
         const kick = () => { if (viewLoop) viewLoop.kick(); };
-        const changed = () => { dirty = true; if (ctx.background) ctx.background('playing', model.active()); labels(); };
+        // (a song ended while its next waits for the radio: still held, or MainApp may stop the hidden app before it plays)
+        const changed = () => { dirty = true; if (ctx.background) ctx.background('playing', model.active() || (model.audio && !!relWait)); labels(); };
         const isFeed = (m) => FEEDS.indexOf(m) >= 0;
         // a feed tab (or Playlists): signed in, (re)load it; signed out, ask for a sign-in code (the daemon says the one
         // shown again). A new device flow starts only from here (show), the account button or the page's "tap" - never on its own
         const openFeed = () => {
+            if (mode === 'music' && musicPage) { musicPage.open(); return; }
             if (!isFeed(mode) && mode !== 'pl') return;
             if (model.auth.state !== 'signed_in') { model.authStart(); return; }
             if (mode === 'pl') { model.loadPlaylists(); return; }
@@ -204,10 +211,12 @@ mgu.run({
         }
         let remote = null;   // the phone remote page (cap remote; below, with the other pages)
         let carlogs = null;  // Collect logs for Claude (cap carlogs, this fork; below, with the other pages)
+        let musicPage = null;   // Music (cap music, this fork; music.js, below with the other pages)
         ctl.on('up', () => { model.setConnected(true); changed(); });
         ctl.on('down', () => { model.setConnected(false); sayOld = false; if (remote) remote.down(); if (carlogs) carlogs.down(); changed(); });
         ctl.on('msg', (m) => {
             model.onMsg(m);
+            if (model.audio && (m.ev === 'state' || m.ev === 'error')) songNext(m);   // (before changed(): the hold never drops between two songs)
             if (m.ev === 'hello') model.loop(repeatOn());   // Repeat holds per connection on the service: said again on each hello
             if (remote) remote.onMsg(m);
             if (carlogs) carlogs.onMsg(m);
@@ -274,7 +283,11 @@ mgu.run({
             changed: () => { showSlots(); dirty = true; }, glyphs: () => ({ KEYS, ALL, X: (cv, x, y, c) => xGlyph(cv, x, y, 22, c) }), net1: () => net1(), net2: () => net2() });
         let suggestions = SUGGEST.map(translate);
         const slots = () => { const recent = page.list(); return recent.concat(suggestions.filter((s) => recent.indexOf(s) < 0)).slice(0, SLOTS.length); };
-        const showSlots = () => slots().forEach((s, i) => ui.text(SLOTS[i], s, 0, 'Text', { literal: true }));
+        const showSlots = () => {
+            const s = slots();
+            s.forEach((q, i) => ui.text(SLOTS[i], q, 0, 'Text', { literal: true }));
+            if (ui.visible) SLOTS.forEach((b, i) => ui.visible(b, i < s.length));   // a slot with no search left (five suggestions): hidden
+        };
         // quiet: a phone remote's search, shown in the app without bringing it to the front
         function search(q, quiet) {
             q = String(q || '').trim();
@@ -325,6 +338,7 @@ mgu.run({
         // 0.4.0 services (caps; labels() hides the entries otherwise): History; the health check, run on each press
         ui.onClick('BTN_HIST', () => { if (model.can('hist')) { show('hist'); ui.open('VIEW'); } });
         ui.onClick('BTN_LIB', () => { if (model.can('download')) { show('library'); ui.open('VIEW'); } });
+        ui.onClick('BTN_MUSIC', () => { if (model.can('music')) { show('music'); ui.open('VIEW'); } });   // (the fork's Music, cap music)
         ui.onClick('BTN_HEALTH', () => { if (model.can('health')) { model.runHealth(); show('health'); ui.open('VIEW'); } });
         // 0.4.3 (cap remote): the phone remote page; pressed again there where the HMI runs the screen (no button drawn): on / off
         ui.onClick('BTN_REMOTE', () => {
@@ -417,7 +431,13 @@ mgu.run({
             nextAt = 0;
             if (model.id === id && model.active()) return;
             playRect = rect();
-            model.play(id, playRect, settings.get('fill') !== false, it, { quality: settings.get('quality'), skip: sbSkip(), noUpscale: true });
+            // a song (Music, cap music): the sound only, so no picture rule and no video fetched
+            const song = !!(it && it.music) && model.can('music');
+            model.play(id, playRect, settings.get('fill') !== false, it, Object.assign({ quality: settings.get('quality'), skip: sbSkip(), noUpscale: true, next: upcoming() }, song ? { audio: true } : {}));
+        }
+        // what plays next, for the cluster's and head-up display's list (the service lists them after the one playing)
+        function upcoming() {
+            return queue.slice(0, 5).map((r) => ({ id: r.id, title: String(r.title || ''), channel: String(r.channel || '') }));
         }
         // Read aloud (setting, off by default; the fork's service 0.5.80, cap say): a video tile's first press has the service
         // say its title and asks for a second press, which plays it (within 12 s, on the same tile); another tile says its own.
@@ -447,13 +467,26 @@ mgu.run({
             cv.polyline([[x + 10, y - 9], [x + 15, y], [x + 10, y + 9]], 2.5, c);
         };
         // the one playing, as a list item (what Previous and Next step over)
-        const current = () => model.item(model.id) || { id: model.id, title: model.title, channel: model.channel };
+        const current = () => {
+            const r = model.item(model.id) || { id: model.id, title: model.title, channel: model.channel };
+            if (model.audio) return Object.assign({}, r, { music: true, channel: songArtist(r.channel) });   // (a song steps back as a song, its artist as shown)
+            return r.music ? Object.assign({}, r, { music: false }) : r;
+        };
         // Next / Previous in the list the video came from: the steering wheel (steer, below), the podcast view's Next,
         // autoplay. Previous: back to the start when more than 3 s in or
         // nothing is before it (as music players do), else the video before it
         // watch-next (cap related): the first video YouTube lists after the one playing worth playing (not itself, not
         // one just played, not a Short unless they show); undefined while that list is on its way (asked here once)
+        // a song (Music): YouTube Music's radio after it instead, the songs of it not played yet (a list: skipNext queues them all)
         function relatedNext() {
+            if (model.audio) {
+                const rd = model.music.radio;
+                if (!model.id) return null;
+                if (!rd || rd.id !== model.id) return model.loadRadio(model.id) ? undefined : null;
+                if (rd.loading) return undefined;
+                const rest = rd.items.filter((x) => playable(x) && x.id !== model.id && !prevs.some((p) => p.id === x.id));
+                return rest.length ? rest : null;
+            }
             const r = model.related;
             if (!model.can('related') || !model.id) return null;
             if (!r || r.id !== model.id) return model.loadRelated(model.id) ? undefined : null;
@@ -466,14 +499,15 @@ mgu.run({
         model.onRelated = () => {
             const w = relWait;
             relWait = null;
-            if (w && w.id === model.id && Date.now() < w.until && (model.active() || model.state === 'ended')) { skipNext(w.stay, true); changed(); }
+            if (w && w.id === model.id && Date.now() < w.until && (model.active() || model.state === 'ended')) skipNext(w.stay, true);
+            if (w) changed();
         };
         // related: with the list done, the first related video (a steering-wheel tap, autoplay)
         function skipNext(stay, related) {
             if (!queue.length && related) {
                 const r = relatedNext();
                 if (r === undefined) { relWait = { id: model.id, stay, until: Date.now() + 20000 }; return true; }
-                if (r) queue.push(r);
+                if (r) queue = queue.concat(r);   // (a song's radio: all of it)
             }
             if (!queue.length) return false;
             if (model.id) prevs.push(current());
@@ -495,6 +529,20 @@ mgu.run({
         }
         // Close: the video ends here and now (the daemon stops the sound, gives the speakers back and ends the decoder),
         // nothing plays next, and the list it came from shows again
+        // a song (Music) ended: the next one at once (no 5 s countdown), the app shown or not; Repeat on: the service plays
+        // it again itself. A song that fails: its reason for 4 s, then the next; three in a row stop it (offline: none)
+        let songFails = 0, songFailed = null;
+        function songNext(m) {
+            if (m.ev === 'state' && m.state === 'playing') {
+                songFails = 0; songFailed = null;
+                if (queue.length) model.prefetch(queue[0].id); else relatedNext();   // (the next ready before this one ends)
+            } else if (m.ev === 'state' && m.state === 'ended' && !repeatOn()) skipNext(mode !== 'player', true);
+            else if (m.ev === 'error' && model.state === 'error' && !model.errorOffline && model.id !== songFailed) {
+                songFailed = model.id;
+                flash(whole(model.error || 'playback stopped'));
+                if (++songFails < 3) skipNext(mode !== 'player', true);
+            }
+        }
         function closeVideo() {
             if (!model.active() && model.state !== 'ended' && model.state !== 'error') return;
             queue = []; prevs = []; nextAt = 0;
@@ -519,6 +567,7 @@ mgu.run({
         // from render: ended with a next one -> 5 s to see what comes, then it plays (back to the list cancels)
         // the list done: the first related video instead (watch-next)
         function autoNext() {
+            if (model.audio) { nextAt = 0; return null; }   // (songs: songNext, at once)
             const up = model.state === 'ended' && mode === 'player' ? queue[0] || relatedNext() : null;
             if (!up) { nextAt = 0; return null; }
             // Read aloud is saying a title, or a tile waits for its second press: the 5 s start over after it, so the
@@ -531,8 +580,8 @@ mgu.run({
         }
         let lastPlay = null, lastList = null, lastAcct = null, lastCaps = null, lastRepeat = null;
         function labels() {
-            const caps = [model.can('hist'), model.can('health'), model.can('remote'), model.can('download'), canRepeat(), model.can('carlogs')];
-            if (String(caps) !== lastCaps && ui.visible) { lastCaps = String(caps); ui.visible('BTN_HIST', caps[0]); ui.visible('BTN_HEALTH', caps[1]); ui.visible('BTN_REMOTE', caps[2]); ui.visible('BTN_LIB', caps[3]); ui.visible('BTN_REPEAT', caps[4]); ui.visible('BTN_CARLOGS', caps[5]); }
+            const caps = [model.can('hist'), model.can('health'), model.can('remote'), model.can('download'), canRepeat(), model.can('carlogs'), model.can('music')];
+            if (String(caps) !== lastCaps && ui.visible) { lastCaps = String(caps); ui.visible('BTN_HIST', caps[0]); ui.visible('BTN_HEALTH', caps[1]); ui.visible('BTN_REMOTE', caps[2]); ui.visible('BTN_LIB', caps[3]); ui.visible('BTN_REPEAT', caps[4]); ui.visible('BTN_CARLOGS', caps[5]); ui.visible('BTN_MUSIC', caps[6]); }
             const p = model.state === 'playing' ? 'Pause' : 'Play';
             if (p !== lastPlay) { lastPlay = p; ui.text('BTN_PLAY', translate(p)); }
             const rp = repeatOn() ? 'Repeat on' : 'Repeat off';
@@ -633,7 +682,7 @@ mgu.run({
         // preparing: its percentage, or the network lost and the daemon trying again
         const prepText = () => (model.retry ? message('No connection - trying again ({count})...', { count: model.retry }) : message('Preparing... {percent} %', { percent: Math.round(model.pct || 0) }));
         // a failed play: Try again (the same video, the queue kept)
-        const again = () => { if (model.id) play(model.id, model.item(model.id)); };
+        const again = () => { if (model.id) play(model.id, model.audio ? current() : model.item(model.id)); };
         /* ---------- SponsorBlock: per category Skip, a Skip button (ask) or Off (Settings) ---------- */
         const SB = [['sponsor', 'sponsor'], ['selfpromo', 'self-promotion'], ['interaction', 'subscribe reminder'], ['intro', 'intro'], ['outro', 'end cards'], ['music_offtopic', 'non-music part']];
         const sbMode = (cat) => settings.get('sb_' + cat) || 'off';
@@ -740,29 +789,67 @@ mgu.run({
         }
 
         /* ---------- the volume: the car's audio manager tells each change; a pill over the page shows it 2 s ---------- */
-        // vol: {v, dir (+1 up, -1 down, 0), muted, until}; sinkVol: the last volume of each sink (its first change has a direction too)
-        let vol = null, volMax = VOL_MAX, volLogs = 0;
-        const sinkVol = {}, sinkMute = {};
-        function volShow(sink, v, muted) {
-            const was = sinkVol[sink];
-            if (typeof v === 'number') { sinkVol[sink] = v; volMax = Math.max(volMax, v); }
-            const cur = sinkVol[sink];
-            if (typeof cur !== 'number') return;
-            if (volLogs < 20) { volLogs++; log.info('volume: sink ' + sink + ' ' + cur + (muted ? ' muted' : '') + ' (was ' + was + ')'); }
-            vol = { v: cur, dir: typeof v === 'number' && typeof was === 'number' ? Math.sign(v - was) : 0, muted: !!muted, until: Date.now() + VOL_MS };
+        // MainSink carries cabin volume. AudioManager exposes the car's 0..100 visual volume via MSP 44
+        // and sinkNotification 91 / 1; raw volumeChanged stays active until a visual volume event arrives.
+        let vol = null, mainSink = 1, volMuted = false, visVol = null, visSeen = false, rawVol = null, rawMax = VOL_RAW_MAX, volLogs = 0;
+        const isVis = (v) => typeof v === 'number' && v >= 0 && v <= VOL_VIS_MAX;
+        function volShow(v, max, was, muted, visual) {
+            if (typeof v !== 'number') return;
+            const now = Date.now();
+            const m = !!muted;
+            const same = vol && now <= vol.until && vol.v === v && vol.muted === m && vol.max === max;
+            if (same) { vol.until = now + VOL_MS; return; }
+            const dir = m !== volMuted ? 0 : (typeof was === 'number' ? Math.sign(v - was) : 0);
+            if (volLogs < 20) { volLogs++; log.info('volume: ' + (visual ? 'visual ' : 'raw ') + v + '/' + max + (m ? ' muted' : '') + ' (was ' + was + ')'); }
+            vol = { v, max, dir, muted: m, until: now + VOL_MS };
             dirty = true; kick();
+        }
+        function onVisualVol(sink, v) {
+            if (sink !== mainSink || !isVis(v)) return;
+            const was = visVol;
+            visVol = v;
+            visSeen = true;
+            volShow(v, VOL_VIS_MAX, was, volMuted, true);
+        }
+        function onRawVol(sink, v) {
+            if (sink !== mainSink || typeof v !== 'number' || v < 0) return;
+            const was = rawVol;
+            rawVol = v;
+            rawMax = Math.max(rawMax, v);
+            if (visSeen) return;
+            volShow(v, rawMax, was, volMuted, false);
         }
         Promise.resolve().then(() => ctx.signals.proxy('org.genivi.am.commandinterface.CommandControl', '1')).then((p) => {
             ctx.signals.call(p, 'getListMainSinks', {}).then((r) => {
                 const l = (r && r.listMainSinks) || [];
                 log.info('volume: sinks ' + l.map((k) => k.sinkID + ' ' + JSON.stringify(k.name) + ' ' + k.volume + ' ' + k.muteState).join(', '));
-                l.forEach((k) => { if (typeof k.volume === 'number') sinkVol[k.sinkID] = k.volume; });
+                const ms = l.find((k) => k && /^mainsink$/i.test(String(k.name || ''))) || l.find((k) => k && k.sinkID === 1);
+                if (ms) {
+                    if (typeof ms.sinkID === 'number') mainSink = ms.sinkID;
+                    if (typeof ms.volume === 'number' && ms.volume >= 0) { rawVol = ms.volume; rawMax = Math.max(rawMax, ms.volume); }
+                    volMuted = ms.muteState === 'MS_MUTED' || ms.muteState === 1;
+                }
+                return ctx.signals.call(p, 'getListMainSinkSoundProperties', { sinkID: mainSink }).then((sp) => {
+                    const props = (sp && sp.listSoundProperties) || [];
+                    const ent = props.find((k) => k && k.type === MSP_ENT_VOL);
+                    if (ent && isVis(ent.value) && visVol === null) visVol = ent.value;
+                }, () => {});
             }, (e) => log.warn('volume: sinks ' + e));
-            ctx.signals.on(p, 'volumeChanged', (m) => { if (m) volShow(m.sinkID, m.volume, sinkMute[m.sinkID]); }, log);
+            ctx.signals.on(p, 'mainSinkSoundPropertyChanged', (m) => {
+                if (m && m.soundProperty && m.soundProperty.type === MSP_ENT_VOL) onVisualVol(m.sinkID, m.soundProperty.value);
+            }, log);
+            ctx.signals.on(p, 'sinkNotification', (m) => {
+                const n = m && m.notification;
+                if (n && (n.type === NT_ACT_VOL || n.type === NT_ENT_VOL)) onVisualVol(m.sinkID, n.value);
+            }, log);
+            ctx.signals.on(p, 'volumeChanged', (m) => { if (m) onRawVol(m.sinkID, m.volume); }, log);
             ctx.signals.on(p, 'sinkMuteStateChanged', (m) => {
-                if (!m) return;
-                sinkMute[m.sinkID] = m.muteState === 'MS_MUTED' || m.muteState === 1;
-                volShow(m.sinkID, undefined, sinkMute[m.sinkID]);
+                if (!m || m.sinkID !== mainSink) return;
+                const next = m.muteState === 'MS_MUTED' || m.muteState === 1;
+                const cur = visSeen ? visVol : rawVol;
+                const max = visSeen ? VOL_VIS_MAX : rawMax;
+                volShow(cur, max, cur, next, visSeen);
+                volMuted = next;
             }, log);
         }).catch((e) => log.warn('volume: ' + e));
         // the pill: a speaker, the level as a bar and a number, an arrow up or down; top middle of the screen
@@ -779,13 +866,13 @@ mgu.run({
                 cv.polyline([[sx + 16, my - 10], [sx + 34, my + 10]], 4, C.red);
                 cv.polyline([[sx + 34, my - 10], [sx + 16, my + 10]], 4, C.red);
             } else {
-                cv.arc(sx + 8, my, 14, 18, 40, 140, '#ffffff');
-                if (vol.v > volMax / 2) cv.arc(sx + 8, my, 24, 28, 40, 140, '#ffffff');
+                if (vol.v > 0) cv.arc(sx + 8, my, 14, 18, 40, 140, '#ffffff');
+                if (vol.v > vol.max / 2) cv.arc(sx + 8, my, 24, 28, 40, 140, '#ffffff');
             }
-            const bx = x + 110, bw = 230, k = vol.muted ? 0 : Math.max(0, Math.min(1, vol.v / volMax));
+            const bx = x + 110, bw = 220, k = vol.muted || !vol.max ? 0 : Math.max(0, Math.min(1, vol.v / vol.max));
             cv.roundRect(bx, my - 6, bw, 12, 6, '#ffffff38');
             if (k > 0) cv.roundRect(bx, my - 6, Math.max(12, bw * k), 12, 6, C.red);
-            const nx = x + w - 70;
+            const nx = x + w - 76;
             cv.text(vol.muted ? '-' : String(vol.v), nx, my + 12, 34, '#ffffff', { literal: true, font: 'bold', align: 'center' });
             if (vol.dir) {
                 const ax = x + w - 28, d = vol.dir > 0 ? -1 : 1;   // up: the point at the top
@@ -853,6 +940,7 @@ mgu.run({
             if (mode === 'player') { if (fullView && model.active() && !noVideo()) { fullView = false; wake(); } else goBack(browse); return true; }
             if (mode === 'channel' && edge) { goBack(chanFrom); return true; }
             if (mode === 'list' && edge) { goBack('pl'); return true; }
+            if (mode === 'mlist' && edge) { goBack('music'); return true; }
             // the question pages: as their Cancel (logs) or OK (the clock warning)
             if (mode === 'logs') { if (!model.logs || model.logs.state !== 'sending') { model.dropLogs(); goBack(logsFrom); } return true; }   // (sending: stays for the code)
             if (mode === 'clock') { goBack(clockFrom); return true; }
@@ -867,7 +955,7 @@ mgu.run({
         const gpu = () => (ctx.display && ctx.display.gpu && ctx.display.gpu.native ? ctx.display.gpu : null);
         function sync() {
             const shown = ui.isVisible('VIEW') && (!ui.hasFocus || ui.hasFocus('VIEW'));
-            const want = mode === 'player' && shown && !noVideo();
+            const want = mode === 'player' && shown && !noVideo() && !model.audio;   // (a song: no picture at all)
             model.setWantVideo(want);
             // the file ytdec writes; a new one (ytdec restarted) is named to the renderer again
             let cur = null;
@@ -891,9 +979,10 @@ mgu.run({
         /* ---------- drawing ---------- */
         const fit = (cv, s, size, w, opts) => {
             s = String(s || '');
-            if (cv.textWidth(s, size, opts) <= w) return s;
+            const lim = w + 0.5;      // a box sized from textWidth + pad and fitted to box - pad can lose a float fraction
+            if (cv.textWidth(s, size, opts) <= lim) return s;
             let lo = 0, hi = s.length;
-            while (lo < hi) { const m = (lo + hi + 1) >> 1; if (cv.textWidth(s.slice(0, m) + '…', size, opts) <= w) lo = m; else hi = m - 1; }
+            while (lo < hi) { const m = (lo + hi + 1) >> 1; if (cv.textWidth(s.slice(0, m) + '…', size, opts) <= lim) lo = m; else hi = m - 1; }
             return s.slice(0, lo).replace(/\s+$/, '') + '…';     // (no trimEnd on the unit's Node 8)
         };
         const LIT = { literal: true }, LITB = { literal: true, font: 'bold' };
@@ -987,8 +1076,8 @@ mgu.run({
         const PAGES = {};
         // the chips under the bar: [mode, name, cap]; History and Library when the service has the cap, Now playing
         // while something plays (where the kit runs the screen)
-        const CHIPS = [['home', 'Home'], ['subs', 'Subscriptions'], ['wl', 'Watch later'], ['pl', 'Playlists'], ['hist', 'History', 'hist'], ['library', 'Library', 'download']];
-        const railSel = () => (mode === 'results' ? 'search' : mode === 'channel' ? 'subs' : mode === 'list' ? 'pl' : mode === 'signin' ? 'home' : mode);   // the chip lit
+        const CHIPS = [['home', 'Home'], ['music', 'Music', 'music'], ['subs', 'Subscriptions'], ['wl', 'Watch later'], ['pl', 'Playlists'], ['hist', 'History', 'hist'], ['library', 'Library', 'download']];
+        const railSel = () => (mode === 'results' ? 'search' : mode === 'channel' ? 'subs' : mode === 'list' ? 'pl' : mode === 'mlist' ? 'music' : mode === 'signin' ? 'home' : mode);   // the chip lit
         // the question pages draw no bar: their own layout starts at the top
         const headed = () => browsing() && mode !== 'logs' && mode !== 'clock' && mode !== 'news' && mode !== 'carlogs';
         /*
@@ -1115,7 +1204,7 @@ mgu.run({
         function drawChan(cv, r, x, y, key) {
             if (key === focusKey) focusCard(cv, x, y);
             const cx = x + TW / 2, cy = y + TH / 2, name = String(r.title || r.id);
-            if (r.act) {
+            if (r.glyph) {                                   // (an action; an artist (Music) is an act with no glyph: its initial)
                 cv.roundRect(x, y, TW, TH, 12, C.ph);
                 r.glyph(cv, cx, cy, '#ffffff');
             } else initial(cv, name, cx, cy, 78);
@@ -1140,6 +1229,20 @@ mgu.run({
                 if (t === null || t === undefined) { ui.open('VIEW'); return; }
                 chanQ = String(t).trim(); vs('subs').sy = 0; vs('subs').off = {}; dirty = true;
                 show('subs'); ui.open('VIEW');
+            }).catch((e) => {
+                if (e && e.gate) { flash(translate('Typing works only in P (Park)')); ui.open('VIEW'); return; }
+                log.warn('speller: ' + (e && e.message || e));
+                flash(translate('The keyboard did not open: ') + (e && e.message || e)); ui.open('VIEW');
+            });
+        }
+        // Search music (Music): the HMI's keyboard under the same rule as every search; the songs come up on the Music page
+        function typeMusic() {
+            if (noTyping()) return flash(translate('Typing works only in P (Park)'));   // (the same rule as every search)
+            const typing = openSpell(translate('Search music'));
+            if (!typing) return;
+            typing.then((q) => {
+                if (q !== null && q !== undefined && musicPage.search(q)) { show('music'); vs('music').sy = 0; }
+                ui.open('VIEW');
             }).catch((e) => {
                 if (e && e.gate) { flash(translate('Typing works only in P (Park)')); ui.open('VIEW'); return; }
                 log.warn('speller: ' + (e && e.message || e));
@@ -1235,7 +1338,7 @@ mgu.run({
                 // every tile a target (the knob enters a row at its first tile, whatever its offset), the ones in view drawn
                 for (let i = 0; i < n; i++) {
                     const r = row.items[i], x = X0 + (i - off) * PITCH, key = letter + ':' + ri + ':' + r.id;
-                    if (shown && i >= off - 1 && i <= off + PER_ROW && x + TW > RAIL_W && x < W) (row.chan || r.act ? drawChan : row.pl ? drawPlTile : drawTile)(cv, r, x, ty, key);
+                    if (shown && i >= off - 1 && i <= off + PER_ROW && x + TW > RAIL_W && x < W) (row.pl ? drawPlTile : row.chan || r.act ? drawChan : drawTile)(cv, r, x, ty, key);
                     const run = r.act ? () => r.act() : row.chan ? () => openChannel(r) : row.pl ? () => openPlaylist(r) : () => pressVideo(r, () => play(r.id, r, row.all));
                     if (cv.own) { cv.target(x - 10, ty - 10, TW + 20, TILE_H + 16, run, key, 18); where[key] = { ri, i }; }
                 }
@@ -1311,6 +1414,12 @@ mgu.run({
         carlogs = require('./carlogs')({ model, send: (o) => ctl.send(o), changed, say, fit, t: whole, message: whole, C, QR, focus: () => focusKey, get X0() { return X0; }, get TOP() { return TOP; }, H, W, get OFF() { return OFF; }, get OFF2() { return OFF2; } });
         PAGES.carlogs = carlogs.draw;
         carlogs.onBack = () => goBack(carlogsFrom);
+        musicPage = require('./music')({ model, drawPage, drawJump, say, sayOffline, net1, net2, netDown, t: translate, whole, message, count, shown, flash,
+            typing: () => !noTyping(), type: typeMusic, signIn: () => { show('signin'); model.authStart(true); },
+            openList: () => { show('mlist'); vs('mlist').sy = 0; vs('mlist').off = {}; },
+            glyphs: () => ({ KEYS, LOGO: (c, x, y) => logo(c, x, y, 96) }), get OFF() { return OFF; }, get OFF2() { return OFF2; } });
+        PAGES.music = musicPage.draw;
+        PAGES.mlist = musicPage.drawList;
         // a phone action, as a tap: a search shows its results, a video plays (the picture only as the video gate allows)
         remote.onDo = (a) => { if (a.do === 'search') search(a.q, true); else play(a.id); changed(); };
         // the Search page (search.js): its row of tiles, then the results. A search just run, answered: the results
@@ -1322,6 +1431,14 @@ mgu.run({
             if (jump) vs('results').sy = HEAD_H + TILE_H + SHELF_GAP + 2;    // (row 1's top: layout's y 10 + row 0 - 8)
             drawPage(cv, page.sections(shown));
             const first = jump && focusKey && Object.keys(laid.where).find((k) => /^r:1:/.test(k));
+            if (first && ctx.focus) setImmediate(() => ctx.focus(first));
+        }
+        // a page whose search was just answered (Music): row 1 scrolled up under row 0's foot, the controller (in use) onto its
+        // first tile, as drawResults does
+        function drawJump(cv, secs, re) {
+            if (re) vs(mode).sy = HEAD_H + TILE_H + SHELF_GAP + 2;
+            drawPage(cv, secs);
+            const first = re && focusKey && Object.keys(laid.where).find((k) => re.test(k));
             if (first && ctx.focus) setImmediate(() => ctx.focus(first));
         }
         function drawFeed(cv, which) {
@@ -1496,6 +1613,7 @@ mgu.run({
                 cv.text(prepText(), cx, cy + 82, 26, '#dddddd', { literal: true, align: 'center' });
             } else if (model.state === 'error') mid = translate('Error: ') + (model.error ? whole(model.error) : translate('playback stopped'));
             else if (!model.active()) mid = model.state === 'ended' ? translate('Finished') : translate('Pick a video on Home or Search');
+            else if (model.audio) mid = translate('Music: the sound plays through the car');
             else if (noVideo()) mid = translate('Audio only until the car is in P (Park)');
             else if (!cv.place || !gpu()) mid = translate('The picture needs the GPU renderer (mgu-render) - the sound plays');
             else if (!videoShown) mid = translate('Starting the picture...');
@@ -1543,7 +1661,7 @@ mgu.run({
             cv.fillRect(0, 0, SW, SH, C.bg);
             const x0 = LX + 46, top = 40, ch = model.channel || (model.item(model.id) || {}).channel;
             const bx = x0 + brand(cv, x0, top + 31, 32) + 24;
-            const chip = translate('Audio only · not in Park'), cw = cv.textWidth(chip, 22, LIT) + 40;
+            const song = model.audio, chip = translate(song ? 'Music' : 'Audio only · not in Park'), cw = cv.textWidth(chip, 22, LIT) + 40;
             cv.roundRect(bx, top, cw, 40, 20, C.ph);
             cv.text(chip, bx + cw / 2, top + 28, 22, C.dim, { literal: true, align: 'center' });
             // Repeat: a pill after the chip (pink while on), its target larger than it; Read aloud after it (blue while it speaks)
@@ -1565,7 +1683,7 @@ mgu.run({
             }
             // why: no selector reading from the car at all yet, or the rule for the picture
             const why = parked.state().seen ? translate('The picture comes back in P (Park)') : translate('No gear signal from the car yet');
-            cv.text(why, SW - 60, top + 28, 22, parked.state().seen ? '#909090' : C.amber, { literal: true, align: 'right' });
+            if (!song) cv.text(why, SW - 60, top + 28, 22, parked.state().seen ? '#909090' : C.amber, { literal: true, align: 'right' });   // (a song has no picture to come back)
             // laid out from the bottom: the notice / up-next row, the controls, the bar; the artwork takes what is left
             const cy = SH - 178, by = cy - 128, ay = top + 72, ah = Math.max(120, by - 56 - ay), aw = Math.round(ah * 16 / 9), ax = x0;
             const th = model.thumbs[model.id];
@@ -1578,9 +1696,13 @@ mgu.run({
             const words = String(model.title || model.id || '').split(/\s+/).filter(Boolean);
             let l1 = '', i = 0;
             for (; i < words.length; i++) { const t = l1 ? l1 + ' ' + words[i] : words[i]; if (l1 && cv.textWidth(t, 44, LITB) > tw) break; l1 = t; }
-            [fit(cv, l1, 44, tw, LITB), fit(cv, words.slice(i).join(' '), 44, tw, LITB)].filter(Boolean).forEach((l, k) => cv.text(l, tx, ay + 84 + k * 52, 44, '#ffffff', LITB));
-            const chap = model.chapter();
-            if (chap) cv.text(fit(cv, chap, 28, tw, LIT), tx, ay + ah - 6, 28, '#3ea6ff', LIT);
+            const tl = [fit(cv, l1, 44, tw, LITB), fit(cv, words.slice(i).join(' '), 44, tw, LITB)].filter(Boolean);
+            tl.forEach((l, k) => cv.text(l, tx, ay + 84 + k * 52, 44, '#ffffff', LITB));
+            const chap = model.chapter(), album = song && !chap ? ((model.item(model.id) || {}).meta || [])[0] : null;   // (a song: its album)
+            // the line under the title (a chapter, a song's album) only where it clears a second title line (44 px bold, then 28 px)
+            const under = tl.length < 2 || ah - 6 >= 136 + 40;
+            if (chap && under) cv.text(fit(cv, chap, 28, tw, LIT), tx, ay + ah - 6, 28, '#3ea6ff', LIT);
+            else if (under && typeof album === 'string' && album) cv.text(fit(cv, album, 28, tw, LIT), tx, ay + ah - 6, 28, C.dim, LIT);
             notePill(cv, SW / 2, ay + 14, SW - 2 * x0);   // over the top of the artwork and the title for its 4 s, clear of every control
             // the bar
             const bw = SW - x0 - 60, tot = model.total, ex = model.extras && model.extras.id === model.id ? model.extras : null;
@@ -1608,12 +1730,13 @@ mgu.run({
                 glyph(light && !f ? C.bg : '#ffffff');
                 tg(x - r - 10, cy - r - 10, 2 * r + 20, 2 * r + 20, run(fn), key, r + 10, undefined, hold);
             };
-            // -10 s / +10 s; held, previous / next video, as the overlay's
-            const skip = (key, x, dir) => big(key, x, 58, false, () => model.skip(dir * 10000), (c) => {
-                if (!skipHeld(dir)) { cv.text(dir < 0 ? '-10' : '+10', x, cy + 14, 38, c, { literal: true, font: 'bold', align: 'center' }); return; }
+            // -10 s / +10 s; held, previous / next video, as the overlay's. A song: previous / next song on a tap (as the
+            // steering wheel), the bar seeks
+            const skip = (key, x, dir) => big(key, x, 58, false, song ? () => (dir < 0 ? skipPrev(false) : wheelNext(false)) : () => model.skip(dir * 10000), (c) => {
+                if (!song && !skipHeld(dir)) { cv.text(dir < 0 ? '-10' : '+10', x, cy + 14, 38, c, { literal: true, font: 'bold', align: 'center' }); return; }
                 cv.quad([[x - 18 * dir, cy - 26], [x - 18 * dir, cy + 26], [x + 16 * dir, cy], [x - 18 * dir, cy - 26]], c);
                 cv.fillRect(dir > 0 ? x + 17 : x - 26, cy - 26, 9, 52, c);
-            }, skipBtn(dir));
+            }, song ? undefined : skipBtn(dir));
             if (live) {
                 skip('ov:rw', mid - 300, -1);
                 big('ov:play', mid - 100, 72, true, () => model.toggle(), (c) => {
@@ -1885,7 +2008,8 @@ mgu.run({
             const tg = (x, y, w, h, run, key, r, turn, hold) => { ctls.push({ x, y, w, h }); return cv.target(x - dx, y - dy, w, h, run, key, r, turn, hold); };
             cv.xf(1, 0, 0).fillRect(0, 0, pl.w, pl.h, '#000000');
             seekBar = null;                                // (set again where this frame draws the bar)
-            const pod = model.active() && noVideo();   // no picture allowed: podcast mode (no picture, big controls, always shown)
+            // no picture allowed, or a song (its failure too: Try again there): podcast mode (no picture, big controls, always shown)
+            const pod = (model.active() || (model.audio && model.state === 'error')) && (noVideo() || model.audio);
             if (!pod && !fullView) { drawWatch(cv, pl, s, SW, SH, tg); return; }
             picArea = pod ? null : { SW, s, ctls };        // double taps: the video player only (podcast mode has its big buttons)
             if (videoShown && !pod) cv.video(VID, ...vbox(0, 0, pl.w, pl.h), 0);

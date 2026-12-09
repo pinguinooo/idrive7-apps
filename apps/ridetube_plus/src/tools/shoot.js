@@ -1,5 +1,5 @@
 'use strict';
-// Added 2026-11-27 in a local fork of RideTube: README.md, This fork.
+// Added 2026-11-27 in a local fork of RideTube: README.md, This fork. Music screens added 2026-12-09.
 /*
  * shoot.js - screenshots of the fork as the car's GPU renderer would compose them. Runs the built app (dist/jap_ridetube)
  * in the fork's stubbed head unit (kit/tools/hu-stub.js) against a fake jap-ridetube-d, walks a set of screens, and
@@ -8,7 +8,12 @@
  *   python3 kit/tools/build.py jap_ridetube   # first (needs an oap-sdk/ folder; a placeholder will do, never loaded here)
  *   node tools/shoot.js . <outDir>             # 19 PNGs: Home, search, the watch page, full screen, the picture while driving,
  *                                              # audio only with Picture while driving off, offline, sign in, Read aloud
- *                                              # (a card's first press, the watch page, audio only), typing off driving
+ *                                              # (a card's first press, the watch page, audio only), typing off driving;
+ *                                              # then 11 of Music (service 0.5.82, cap music; neutral demo names): the page,
+ *                                              # its library rows, a search, an album, an artist, a song playing parked and
+ *                                              # driving, a long title (two lines, Up next), a failed song's note, signed
+ *                                              # out, mixes not offered; then (added 2026-12-09) Liked songs without
+ *                                              # " - Topic" and upstream #27's volume pill: 32 PNGs in all
  * No renderer animations exist in RideTube, so this is also the animations-off render.
  */
 const fs = require('fs'), net = require('net'), os = require('os'), path = require('path');
@@ -216,12 +221,12 @@ const RESULTS = [
     const disp = hu.display;
     // the car: 0 km/h, the selector not told yet (the "no gear signal" screen with the setting off), then P
     let speedH = null, gearH = null;
-    const car = { sinks: [{ sinkID: 1, name: 'Main', volume: 12, muteState: 'MS_UNMUTED' }] };
+    const car = { sinks: [{ sinkID: 1, name: 'Main', volume: 12, muteState: 'MS_UNMUTED' }], ev: {} };
     hu.ctx.signals = {
         watch: async (i, n, h) => { if (h && h.statusCarSpeed2) { speedH = h.statusCarSpeed2; speedH({ speedVehicleCentreOfGravity: 0 }); } if (h && h.statusGearboxDrive) gearH = h; return {}; },
         proxy: async (i) => ({ i }), set: async () => {},
         call: async (p, m) => (m === 'getListMainSinks' ? { listMainSinks: car.sinks, amError: 'E_OK' } : Promise.reject(new Error('no ' + m))),
-        on: async () => {},
+        on: async (p, n, f) => { car.ev[n] = f; },   // (the audio manager's broadcasts, for the volume pill)
     };
     const speed = (kmh) => speedH({ speedVehicleCentreOfGravity: Math.round(kmh * 64) });
     const gear = (g) => gearH.statusGearboxDrive({ statusActualStageDrive: g });
@@ -333,6 +338,94 @@ const RESULTS = [
     d.send({ ev: 'state', state: 'idle' }); hu.handlers.BTN_HOME(); await settle(300);
     tgt('rail:search').run(); await settle(400); await settle(300);
     S('19-typing-off-driving-search');
+    // Music (the fork's service 0.5.82, cap music), neutral demo names: the page, its library rows, a search typed (the
+    // HMI's speller faked, as the tests do), an album, an artist, a song playing (parked; driving with the setting off), a
+    // failed song's note while the next one starts, signed out, mixes this sign-in cannot get
+    let typed = null;
+    Object.defineProperty(hu.ctx, 'app', { configurable: true, get() { return { getUseCaseFactory: () => Promise.resolve({ create: () => {
+        let cb = null;
+        return Promise.resolve({ token: 1, proxy: { init: async () => {}, waitUntilAvailable: async () => {}, interactionState: { getValue: async () => 'READY' },
+            notify: { subscribe: async (fn) => { cb = fn; return 1; }, unsubscribe: async () => {} },
+            start: async () => { setTimeout(() => cb({ interactionParameters: new Map([[102, typed], [105, true]]) }), 10); } } });
+    } }) }; } });
+    const MS = (id, title, album, sec) => ({ id: (id + 'xxxxxxxxxxx').slice(0, 11), title, channel: 'The Demo Band - Topic', duration_s: sec || 214, meta: album ? [album] : [] });
+    const SONGS = [MS('mus01', 'Night Drive', 'Coastal Lights', 248), MS('mus02', 'Neon Rain', 'Coastal Lights', 201), MS('mus03', 'Harbour Road', 'Coastal Lights', 233),
+        MS('mus04', 'Slow Signal', 'Late Bloom', 189), MS('mus05', 'Paper Planes at Dusk', 'Late Bloom', 276), MS('mus06', 'Long Way Home', 'Late Bloom', 222)];
+    const ALBUMS = [{ id: 'MPREb_demoalbum01', title: 'Coastal Lights', sub: 'Album • The Demo Band • 2021' }, { id: 'MPREb_demoalbum02', title: 'Late Bloom', sub: 'Album • The Demo Band • 2024' },
+        { id: 'MPREb_demoalbum03', title: 'Live at the Pier', sub: 'EP • The Demo Band • 2023' }];
+    const ART = 'UC' + 'demoband'.padEnd(22, 'x');
+    hu.ctx.settings.set('typing_driving', true); hu.ctx.settings.set('read_aloud', false);
+    d.send({ ev: 'hello', service: '0.5.82', caps: ['related', 'hist', 'health', 'loop', 'download', 'music'] });
+    d.send({ ev: 'auth', state: 'signed_in' });
+    gear(1); speed(0); await settle(300);                    // (the caps in before Music is pressed)
+    hu.handlers.BTN_MUSIC(); await settle(300);
+    d.send({ ev: 'playlists', items: [{ id: 'PLdemoroad01', title: 'Road trip', count: 24, thumb: SONGS[0].id }, { id: 'PLdemomorn01', title: 'Morning commute', count: 18, thumb: SONGS[2].id },
+        { id: 'PLdemogym001', title: 'Workout', count: 31, thumb: SONGS[4].id }, { id: 'PLdemoquiet1', title: 'Quiet evenings', count: 12, thumb: SONGS[5].id }] });
+    d.send({ ev: 'music', op: 'mixes', items: [{ id: 'RDTMAKdemo0001', title: 'My Supermix', sub: 'Mix' }, { id: 'RDTMAKdemo0002', title: 'My Mix 1', sub: 'Mix' }, { id: 'RDTMAKdemo0003', title: 'Discover Mix', sub: 'Mix' }] });
+    await settle(600); await settle(400);
+    S('20-music');
+    hu.ctx.scroll(1000); await settle(300);
+    S('21-music-library');
+    hu.ctx.scroll(-2000);
+    typed = 'demo band';
+    disp.onPageFocus('m:0:::msearch');
+    tgt('m:0:::msearch').run(); await settle(200);
+    d.send({ ev: 'music', op: 'search', q: 'demo band', songs: SONGS, albums: ALBUMS, artists: [{ id: ART, title: 'The Demo Band', sub: 'Artist • 1.2M monthly audience' }] });
+    await settle(600); await settle(400);
+    S('22-music-search');
+    tgt('m:2:MPREb_demoalbum01').run(); await settle(200);
+    d.send({ ev: 'music', op: 'album', id: 'MPREb_demoalbum01', title: 'Coastal Lights', sub: 'Album • The Demo Band • 2021', items: SONGS.slice(0, 3).concat(MS('mus07', 'Tide Tables', 'Coastal Lights', 195), MS('mus08', 'Lighthouse Keeper', 'Coastal Lights', 260)) });
+    await settle(600); await settle(400);
+    S('23-music-album');
+    hu.handlers.BTN_MUSIC(); await settle(300);
+    tgt('m:3:' + ART).run(); await settle(200);
+    d.send({ ev: 'music', op: 'artist', id: ART, title: 'The Demo Band', items: SONGS.slice(0, 5), albums: ALBUMS });
+    await settle(600); await settle(400);
+    S('24-music-artist');
+    tgt('m:0:' + SONGS[0].id).run(); await settle(200);
+    d.send({ ev: 'state', state: 'playing', id: SONGS[0].id, title: SONGS[0].title, audio: true });
+    d.send({ ev: 'time', elapsed: 1000, total: SONGS[0].duration_s * 1000 });
+    d.send({ ev: 'time', elapsed: 72000, total: SONGS[0].duration_s * 1000 });
+    await settle(500); await settle(400);
+    S('25-music-playing');
+    hu.ctx.settings.set('picture_driving', false); speed(50); await settle(500); await settle(300);
+    S('26-music-playing-driving');
+    hu.ctx.settings.set('picture_driving', true); speed(0); gear(1);   // a title on two lines, parked, Up next showing
+    d.send({ ev: 'state', state: 'playing', id: SONGS[0].id, title: 'Dreamlike Evening Drive Through the Coastal Highlands (Extended Orchestral Remix 2024)', audio: true });
+    await settle(500); await settle(300);
+    S('26b-music-playing-long-title');
+    d.send({ ev: 'state', state: 'playing', id: SONGS[0].id, title: SONGS[0].title, audio: true }); await settle(200);
+    hu.ctx.settings.set('picture_driving', true); speed(0); gear(1);
+    d.send({ ev: 'state', state: 'error', id: SONGS[0].id, audio: true });
+    d.send({ ev: 'error', msg: 'This video is available to Music Premium members only' });
+    await settle(300);
+    d.send({ ev: 'state', state: 'preparing', pct: 35, id: SONGS[1].id, title: SONGS[1].title, audio: true });
+    await settle(300); await settle(200);
+    S('27-music-failed-song');
+    d.send({ ev: 'state', state: 'idle', id: null }); await settle(4100);   // (the failed song's note gone)
+    d.send({ ev: 'auth', state: 'signed_out' });
+    hu.handlers.BTN_MUSIC(); await settle(400); hu.ctx.scroll(-2000); await settle(300);
+    S('28-music-signed-out');
+    d.send({ ev: 'auth', state: 'signed_in' }); await settle(300);
+    d.send({ ev: 'playlists', items: [] });
+    d.send({ ev: 'music', op: 'mixes', error: 'not offered' });
+    await settle(400); hu.ctx.scroll(3000); await settle(400);
+    S('29-music-mixes-not-offered');
+    // Added 2026-12-09 in a local fork of RideTube: Liked songs (playlist LM, YouTube's raw " - Topic" names) shown without
+    // " - Topic"; then upstream #27's volume pill (the car's 0-100 visual volume on MainSink, sinkNotification 91) over the
+    // watch page
+    hu.ctx.scroll(-4000); await settle(200);
+    tgt('m:0:::liked').run(); await settle(200);
+    d.send({ ev: 'playlist', id: 'LM', items: SONGS });
+    await settle(600); await settle(400);
+    S('21b-music-liked-songs');
+    const wv = SHELF2[0];
+    d.send({ ev: 'state', state: 'playing', id: wv.id, title: wv.title });
+    d.send({ ev: 'time', elapsed: 61000, total: wv.duration_s * 1000 });
+    hu.handlers.BTN_NOW(); await settle(500); await settle(400);
+    car.ev.sinkNotification({ sinkID: 1, notification: { type: 91, value: 42 } });
+    await settle(400);
+    S('30-volume-pill');
     console.log = origLog;
     d.server.close();
     process.exit(0);

@@ -1,10 +1,10 @@
 {
   "id": "jap-ridetube-d",
   "kind": "tool",
-  "version": "0.5.81",
+  "version": "0.5.82",
   "license": "GPL-3.0-or-later",
   "title": "RideTube service",
-  "description": "The car side of RideTube, an unofficial client for YouTube: yt-dlp (from its official release, run in mgu-python) fetches as the daemon's own internet uid; search, feeds and thumbnails on the car (jap-node22); audio through the BMW MediaPlayer, video decoded by ytdec into the mgu-render video layer; TV device sign-in; controlled by the RideTube app over /run/jap-ridetube-d/ctl.sock; Read aloud (this local fork, 0.5.80): a title spoken through the car's media player on request, by eSpeak NG (WebAssembly, in jap-node22) as an MP3",
+  "description": "The car side of RideTube, an unofficial client for YouTube: yt-dlp (from its official release, run in mgu-python) fetches as the daemon's own internet uid; search, feeds and thumbnails on the car (jap-node22); audio through the BMW MediaPlayer, video decoded by ytdec into the mgu-render video layer; TV device sign-in; controlled by the RideTube app over /run/jap-ridetube-d/ctl.sock; Read aloud (this local fork, 0.5.80): a title spoken through the car's media player on request, by eSpeak NG (WebAssembly, in jap-node22) as an MP3; and Music (0.5.82): YouTube Music's catalogue (search, albums, artists, radio, the account's Liked songs and mixes) and songs played as audio only",
   "requires": {
     "mgu-deploy": "0.7.0",
     "mgu-python": "1.0.2",
@@ -41,6 +41,11 @@
     {
       "path": "carlogs.js",
       "from": "carlogs.js",
+      "mode": "0644"
+    },
+    {
+      "path": "ytmusic.js",
+      "from": "ytmusic.js",
       "mode": "0644"
     },
     {

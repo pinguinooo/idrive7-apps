@@ -39,6 +39,7 @@ const calls = [];
 let conns = [{ mainConnectionID: 7, sourceID: 1046, sinkID: 1024 }, { mainConnectionID: 15, sourceID: 129, sinkID: 387 }];
 let nextConn = 20;
 let slowPlayFile = 0;
+let hudAnswer = null;   // createPlaylist: null answers OK; 'throw' throws; else that EntError
 const subs = {};
 const someip = {
     buildProxy: async (cfg, inst) => ({
@@ -51,6 +52,8 @@ const someip = {
             if (m === 'connect') { const id = nextConn++; conns.push({ mainConnectionID: id, sourceID: a.sourceID }); return { mainConnectionID: id, amError: 'E_OK' }; }
             if (m === 'disconnect') { conns = conns.filter((c) => c.mainConnectionID !== a.mainConnectionID); return { amError: 'E_OK' }; }
             if (m === 'playFile' && slowPlayFile) await sleep(slowPlayFile);
+            if (m === 'createPlaylist' && hudAnswer === 'throw') throw new Error('no such method');
+            if (m === 'createPlaylist' && hudAnswer) return { EntError: hudAnswer };
             return { EntError: 'OK' };
         }
     })
@@ -88,6 +91,7 @@ const fakeYt = async (method, url, headers, body) => {
     if (url === 'https://www.youtube.com/youtubei/v1/browse') return yt.browse(headers, body);
     if (url === 'https://www.youtube.com/youtubei/v1/search') return yt.search(headers, body);
     if (url === 'https://www.youtube.com/youtubei/v1/next' && yt.next) return yt.next(headers, body);
+    if (url.indexOf('https://music.youtube.com/youtubei/v1/') === 0 && yt.music) return yt.music(url.slice(38), headers, body);
     if (url.indexOf('https://sponsor.ajay.app/api/skipSegments/') === 0 && yt.sb) return yt.sb(url);
     if (url === 'https://www.youtube.com/youtubei/v1/player') return json({ playbackTracking: { videostatsPlaybackUrl: { baseUrl: 'https://s.youtube.com/api/stats/playback?docid=x&ei=E' }, videostatsWatchtimeUrl: { baseUrl: 'https://s.youtube.com/api/stats/watchtime?docid=x&ei=E' } } });
     if (url.indexOf('https://s.youtube.com/api/stats/') === 0) return { status: 204, body: '' };
@@ -214,6 +218,57 @@ async function main() {
         assert.strictEqual(fs.statSync(path.join(cache, 'DemoVideo01')).mode & 0o777, 0o711, 'an old 0700 folder opened up');
         await waitUntil(() => ytdecLines().length > 0);
         assert.ok(ytdecLines()[0].endsWith('argv --dir ' + path.join(cache, 'DemoVideo01') + ' --rect 1836x504 --fill --log ' + path.join(tmp, 'ytdec.log')), ytdecLines()[0]);
+    });
+
+    await t('cluster list: this video then play\'s next, given just before playFile; ids checked, at most 5; the list mode once', async () => {
+        c.clear(); calls.length = 0; setMode('ok');
+        const ok = (n) => ({ id: 'NextVideo0' + n, title: 'N' + n, channel: 'K' + n });
+        c.send({ cmd: 'play', id: 'DemoVideo01', rect: '1836x504', fill: true,
+            next: [{ id: 'NextVideo01', title: 'Two\nlines\u0007', channel: 7 }, { id: 'bad id' }, 'NextVideo09', { id: ['NextVideo08'] }, null, ok(2), ok(3), ok(4), ok(5), ok(6)] });
+        await c.waitFor((x) => x.ev === 'state' && x.state === 'playing');
+        const order = calls.filter((x) => ['createPlaylist', 'playFile'].indexOf(x.m) >= 0).map((x) => x.m);
+        assert.deepStrictEqual(order, ['createPlaylist', 'playFile'], 'the list goes in before the file');
+        const cp = called('createPlaylist')[0];
+        assert.strictEqual(cp.inst, 'OapGenericMedia');
+        const text = (it, k) => it.metadata.find((m) => m.key === k).value.stringValue;
+        const l = cp.a.newPlaylist;
+        assert.deepStrictEqual(l.map((it) => [it.pos, it.id.toString('ascii'), text(it, 'TITLE'), text(it, 'ARTIST')]), [
+            [0, 'DemoVideo01', 'T DemoVideo01', 'C'],
+            [1, 'NextVideo01', 'Two lines', '7'],
+            [2, 'NextVideo02', 'N2', 'K2'], [3, 'NextVideo03', 'N3', 'K3'], [4, 'NextVideo04', 'N4', 'K4'], [5, 'NextVideo05', 'N5', 'K5']]);
+        const modes = called('setCombiListMode').length;
+        assert.ok(modes <= 1, 'the mode at most once for this player');
+        calls.length = 0;
+        c.send({ cmd: 'play', id: 'DemoVideo01', rect: '1836x504', fill: true });   // no next: this video alone
+        await waitUntil(() => called('playFile').length > 0);
+        assert.deepStrictEqual(called('createPlaylist')[0].a.newPlaylist.map((it) => it.id.toString('ascii')), ['DemoVideo01']);
+        assert.strictEqual(called('setCombiListMode').length, 0, 'not again');
+        assert.strictEqual(d.audio.hudMode, d.audio.mp);
+    });
+
+    await t('cluster list: a player that refuses it or lacks it: logged once, playback goes on, not asked again', async () => {
+        for (const answer of ['NOT_SUPPORTED', 'throw']) {
+            c.clear(); calls.length = 0; setMode('ok'); d.hudOff = false; hudAnswer = answer;
+            const n = logs.length;
+            c.send({ cmd: 'play', id: 'DemoVideo01', rect: '1836x504', fill: true, next: [{ id: 'NextVideo01', title: 'N1' }] });
+            await c.waitFor((x) => x.ev === 'state' && x.state === 'playing');
+            assert.strictEqual(called('playFile').length, 1, answer + ': played all the same');
+            assert.ok(logs.slice(n).some((l) => /cluster list: off \(.*(NOT_SUPPORTED|no such method)\)/.test(l)), answer + ': ' + logs.slice(n).join(' | '));
+            assert.strictEqual(d.hudOff, true);
+            calls.length = 0;
+            c.send({ cmd: 'play', id: 'DemoVideo01', rect: '1836x504', fill: true });
+            await waitUntil(() => called('playFile').length > 0);
+            assert.strictEqual(called('createPlaylist').length, 0, answer + ': not asked again');
+        }
+        hudAnswer = null; d.hudOff = false;
+    });
+
+    await t('the source\'s name is the car\'s ("Online source"): setDeviceInfoName is never sent (the car kept the name empty)', async () => {
+        c.clear(); calls.length = 0; setMode('ok');
+        c.send({ cmd: 'play', id: 'DemoVideo01', rect: '1836x504', fill: true });
+        await c.waitFor((x) => x.ev === 'state' && x.state === 'playing');
+        assert.strictEqual(called('setDeviceInfoName').length, 0);
+        assert.deepStrictEqual(calls.filter((x) => ['createPlaylist', 'playFile'].indexOf(x.m) >= 0).map((x) => x.m), ['createPlaylist', 'playFile']);
     });
 
     await t('the player\'s own metadata (newer firmware): logged, keys as names or numbers; none of them said so', async () => {
@@ -1747,6 +1802,20 @@ async function main() {
         await stopIdle();
     });
 
+    await t('head: the car holds our sound (no times) when audio.m4a comes: same connection, setTime at where the times stopped', async () => {
+        const id = 'FFFFFFFFFHP';
+        await headPlay(id, 'hold');
+        tick(20000);
+        await sleep(3500); // no times: the car's player holds our file (a call); a playFile now waits there with its setTime
+        fs.writeFileSync(ctl, 'full');
+        await waitUntil(() => called('setTime').length === 1);
+        const at = called('setTime')[0].a.newTimeElapsed;
+        assert.ok(at >= 20000 && at < 20500, 'where the times stopped: ' + at);
+        assert.strictEqual(path.basename(called('playFile').slice(-1)[0].a.path), 'audio.m4a');
+        assert.strictEqual(called('connect').length, 1, 'one connection');
+        await stopIdle();
+    });
+
     await t('head: the full file\'s PLAY during the switch still arms its end -> ended', async () => {
         await headPlay('FFFFFFFFFH9', 'hold');
         tick(20000);
@@ -1798,6 +1867,33 @@ async function main() {
         assert.ok(tm.elapsed >= 58700, JSON.stringify(tm));
         assert.strictEqual(d.elapsed, 59900);
         await stopIdle();
+    });
+
+    await t('paused before the first tick of a play resuming past the head, then resumed: no head replay there; audio.m4a at the place (HKYYWJ)', async () => {
+        // car log: audio.head.m4a (~197 s) given to the player again at each resume, ytdec at 1789000, then ITEM_UNPLAYABLE.
+        // Also with the connection gone while paused (a held stop's release, or the car's E_NON_EXISTENT)
+        for (const gone of [false, true]) {
+        await headPlay(gone ? 'FFFFFFFFFH8' : 'FFFFFFFFFH7', 'hold');
+        d.cur.durationMs = 600000;
+        d.restart = { ms: 300000, paused: false };   // as a play with `at` past the 60 s head, before its first tick
+        c.send({ cmd: 'pause' });
+        await c.waitFor((x) => x.ev === 'state' && x.state === 'paused');
+        if (gone) await d.audio.release();
+        c.clear();
+        c.send({ cmd: 'resume' });
+        await c.waitFor((x) => x.ev === 'state' && x.state === 'playing' && x.buffering === true);
+        await sleep(100);
+        assert.ok(d.headWait, 'waiting for audio.m4a');
+        assert.strictEqual(called('playFile').length, 1, 'the head not given again');
+        assert.strictEqual(called('setTime').length, 0);
+        fs.writeFileSync(ctl, 'done');
+        await waitUntil(() => called('playFile').length === 2);
+        assert.strictEqual(path.basename(called('playFile').slice(-1)[0].a.path), 'audio.m4a');
+        tick(300);
+        await waitUntil(() => called('setTime').length === 1);
+        assert.deepStrictEqual(called('setTime').map((x) => x.a.newTimeElapsed), [300000], gone ? 'connection gone' : 'connection kept');
+        await stopIdle();
+        }
     });
 
     await t('head runs out, audio.m4a then, video behind: the new file\'s ticks before its waiter move nothing (QJZ9TX, 0.4.7)', async () => {
@@ -2845,8 +2941,8 @@ async function main() {
     });
 
     await t('hello: service version and caps; lang / region kept for the connection; a bad one dropped, never refused', async () => {
-        const FROZEN = ['health', 'related', 'hist', 'ytdlp', 'remote', 'proxy', 'stream', 'download', 'loop', 'carlogs'];
-        assert.deepStrictEqual(CAPS, ['related', 'hist', 'health', 'remote', 'ytdlp', 'download', 'proxy', 'loop', 'carlogs'], 'what of the protocol answers for real (WP1: related, hist; WP4: health; WP9: remote; WP6: ytdlp; 0.5.0: download; 0.5.3: proxy, store or off; 0.5.8: loop; this fork: carlogs)');
+        const FROZEN = ['health', 'related', 'hist', 'ytdlp', 'remote', 'proxy', 'stream', 'download', 'loop', 'carlogs', 'music'];
+        assert.deepStrictEqual(CAPS, ['related', 'hist', 'health', 'remote', 'ytdlp', 'download', 'proxy', 'loop', 'carlogs', 'music'], 'what of the protocol answers for real (WP1: related, hist; WP4: health; WP9: remote; WP6: ytdlp; 0.5.0: download; 0.5.3: proxy, store or off; 0.5.8: loop; this fork: carlogs, music)');
         assert.ok(CAPS.every((x) => FROZEN.indexOf(x) >= 0), 'caps only from the frozen names');
         c.clear();
         c.send({ cmd: 'hello', app: '0.4.0', lang: 'ru', region: 'RU' });
@@ -3558,7 +3654,7 @@ async function main() {
         tick(0);
         await waitUntil(() => !d.recovering && called('setTime').length === n, 4000);
     };
-    d.opts.underrunWaitMs = 60; d.opts.audioRetryMs = 60;
+    d.opts.underrunWaitMs = 60; d.opts.audioRetryMs = 60; d.opts.audioBusyWaitsMs = [60, 60, 60];
 
     await t('WP2 underrun on the full file: after the wait the player again at the clock (new connection), state stays playing; other events stay errors', async () => {
         await cached('WP2UNDRUN01');
@@ -3566,7 +3662,7 @@ async function main() {
         await sleep(20);
         assert.strictEqual(called('connect').length, 0, 'not before the wait');
         await recovered(1);
-        assert.deepStrictEqual(calls.map((x) => x.m).filter((m) => m !== 'sendButtonEvent'), ['disconnect', 'connect', 'playFile', 'setTime']);
+        assert.deepStrictEqual(calls.map((x) => x.m).filter((m) => m !== 'sendButtonEvent'), ['disconnect', 'connect', 'createPlaylist', 'playFile', 'setTime']);
         assert.deepStrictEqual(called('setTime')[0].a, { newTimeElapsed: 5000 });
         assert.ok(!c.evs.some((x) => x.ev === 'error' || x.ev === 'state'), 'no error, no state change: ' + JSON.stringify(c.evs));
         assert.strictEqual(ours().length, 1);
@@ -3645,26 +3741,222 @@ async function main() {
         await idle();
     });
 
-    await t('WP2 audio start: a refused connect is tried once more and plays; refused twice -> error, nothing left connected', async () => {
+    await t('WP2 audio start: a refused route (E_NOT_POSSIBLE) is asked again after each busy wait and plays; refused past them -> error; another failure: once more only; nothing left connected', async () => {
+        // CBF7LX (29/11) and our X5 (26/11): connect E_NOT_POSSIBLE twice 1 s apart between two videos -> error
         if (!fs.existsSync(path.join(cache, 'WP2AUDIO001'))) mkVideo('WP2AUDIO001');
-        let refuse = 1, asked = 0;
-        const undo = hook(d.audio.cc, (m, a, real) => { if (m !== 'connect') return real(); asked++; return refuse-- > 0 ? Promise.resolve({ amError: 'E_NOT_POSSIBLE' }) : real(); });
+        let refuse = 3, asked = 0, code = 'E_NOT_POSSIBLE';
+        const undo = hook(d.audio.cc, (m, a, real) => { if (m !== 'connect') return real(); asked++; return refuse-- > 0 ? Promise.resolve({ amError: code }) : real(); });
         try {
             c.clear(); calls.length = 0;
             c.send({ cmd: 'play', id: 'WP2AUDIO001', rect: '1280x720' });
             await c.waitFor((x) => x.ev === 'state' && x.state === 'playing');
-            assert.strictEqual(asked, 2);
+            assert.strictEqual(asked, 4, 'refused 3 times, the 4th plays');
             assert.ok(!c.evs.some((x) => x.ev === 'error'));
             assert.strictEqual(ours().length, 1);
             await idle();
-            refuse = 2; asked = 0;
+            refuse = 4; asked = 0;
             c.send({ cmd: 'play', id: 'WP2AUDIO001', rect: '1280x720' });
             await c.waitFor((x) => x.ev === 'error' && x.msg === 'audio connect: E_NOT_POSSIBLE');
-            assert.strictEqual(asked, 2, 'once more, not more');
+            assert.strictEqual(asked, 4, 'once per busy wait, not more');
             assert.strictEqual(d.state, 'error');
+            assert.strictEqual(ours().length, 0);
+            await idle();
+            refuse = 2; asked = 0; code = 'E_UNKNOWN';
+            c.send({ cmd: 'play', id: 'WP2AUDIO001', rect: '1280x720' });
+            await c.waitFor((x) => x.ev === 'error' && x.msg === 'audio connect: E_UNKNOWN');
+            assert.strictEqual(asked, 2, 'another failure: once more, not more');
+            assert.strictEqual(ours().length, 0);
+            await idle();
+            refuse = 99; asked = 0; code = 'E_NOT_POSSIBLE';   // stopped during the waits: nothing asked again
+            c.send({ cmd: 'play', id: 'WP2AUDIO001', rect: '1280x720' });
+            await waitUntil(() => asked === 1, 2000);
+            c.send({ cmd: 'stop' });
+            await sleep(250);
+            assert.strictEqual(asked, 1, 'stopped: not asked again');
             assert.strictEqual(ours().length, 0);
         } finally { undo(); }
         await idle();
+    });
+
+    await t('7CHD6S: resumed after a STOP, the car dropped ours and holds our source on a connection of its own: that one goes, ours is made anew, then playFile', async () => {
+        // car log (0.5.7): disconnect E_NON_EXISTENT, connect E_ALREADY_EXISTS, playFile OK, then silence until the user played again
+        if (!fs.existsSync(path.join(cache, 'WP2AUDIO001'))) mkVideo('WP2AUDIO001');
+        c.clear();
+        c.send({ cmd: 'play', id: 'WP2AUDIO001', rect: '1280x720' });
+        await c.waitFor((x) => x.ev === 'state' && x.state === 'playing');
+        subs.playerState('PLAYER_STATE_PLAY'); tick(20000);
+        subs.playerState('PLAYER_STATE_STOP');
+        await c.waitFor((x) => x.ev === 'state' && x.state === 'paused');
+        const mine = ours().map((x) => x.mainConnectionID);
+        conns = conns.filter((x) => x.sourceID !== 1046).concat([{ mainConnectionID: 99, sourceID: 1046, sinkID: 1024, connectionState: 'CS_SUSPENDED' }]);
+        const seq = [], from = logs.length;
+        const undo = hook(d.audio.cc, async (m, a, real) => {
+            let r;
+            if (m === 'disconnect' && !conns.some((x) => x.mainConnectionID === a.mainConnectionID)) r = { amError: 'E_NON_EXISTENT' };
+            else if (m === 'connect' && ours().length) r = { mainConnectionID: ours()[0].mainConnectionID, amError: 'E_ALREADY_EXISTS' };
+            else r = await real();
+            seq.push(m + (a && a.mainConnectionID !== undefined ? ' ' + a.mainConnectionID : '') + ' ' + r.amError);
+            return r;
+        });
+        try {
+            calls.length = 0; c.clear();
+            c.send({ cmd: 'resume' });
+            await c.waitFor((x) => x.ev === 'state' && x.state === 'playing');
+            await waitUntil(() => called('playFile').length > 0);
+            assert.deepStrictEqual(seq.slice(0, 4), ['disconnect ' + mine[0] + ' E_NON_EXISTENT', 'connect E_ALREADY_EXISTS', 'disconnect 99 E_OK', 'connect E_OK'], seq.join('|'));
+            assert.ok(logs.slice(from).some((l) => /leftover connection 99 \(CS_SUSPENDED\) disconnect/.test(l)), logs.slice(from).join('|'));
+            assert.strictEqual(ours().length, 1, 'one connection of ours');
+            assert.notStrictEqual(ours()[0].mainConnectionID, 99, 'the car\'s one gone');
+            assert.ok(!c.evs.some((x) => x.ev === 'error'));
+            subs.playerState('PLAYER_STATE_PLAY');
+            tick(0); await waitUntil(() => called('setTime').length > 0);   // the first tick takes it back to the place
+            assert.deepStrictEqual(called('setTime')[0].a, { newTimeElapsed: 20000 });
+        } finally { undo(); }
+        await idle();
+    });
+
+    // ---- Added 2026-12-09 in a local fork of RideTube (upstream's sound fixes on the Music build): README.md, This fork.
+    // Read aloud, the cluster's list and the quality restart against upstream's reconnect, deep resume, held switch and #25
+    const order = () => calls.filter((x) => ['createPlaylist', 'playFile'].indexOf(x.m) >= 0)
+        .map((x) => x.m === 'playFile' ? (/say-\d+\.mp3$/.test(x.a.path) ? 'clip' : path.basename(x.a.path)) : 'list');
+    const listIds = (x) => x.a.newPlaylist.map((it) => it.id.toString('ascii'));
+    await t('say during a pause, the car holding our source on its own connection (E_ALREADY_EXISTS): that one goes, the clip plays on a new one; resumed at the place', async () => {
+        sayOn();
+        try {
+            await playing(); tick(20000);
+            c.send({ cmd: 'pause' });
+            await sees((x) => x.ev === 'state' && x.state === 'paused', 'paused');
+            conns = conns.filter((x) => x.sourceID !== 1046).concat([{ mainConnectionID: 98, sourceID: 1046, sinkID: 1024, connectionState: 'CS_SUSPENDED' }]);
+            const seq = [], from = logs.length;
+            const undo = hook(d.audio.cc, async (m, a, real) => {
+                const r = m === 'connect' && ours().length ? { mainConnectionID: ours()[0].mainConnectionID, amError: 'E_ALREADY_EXISTS' } : await real();
+                if (m === 'connect' || m === 'disconnect') seq.push(m + ' ' + r.amError);
+                return r;
+            });
+            try {
+                calls.length = 0; c.clear();
+                c.send({ cmd: 'say', text: 'Paused' });
+                await sees(sayEv('speaking'), 'speaking');
+                const i = seq.indexOf('connect E_ALREADY_EXISTS');
+                assert.ok(i >= 0 && seq.slice(i + 1).indexOf('connect E_OK') >= 0, seq.join('|'));
+                assert.ok(logs.slice(from).some((l) => /leftover connection 98 \(CS_SUSPENDED\) disconnect/.test(l)), logs.slice(from).join('|'));
+                assert.deepStrictEqual(order(), ['clip'], 'the clip played on the new connection');
+                assert.ok(!ours().some((x) => x.mainConnectionID === 98), 'the car\'s one gone');
+            } finally { undo(); }
+            subs.playerState('PLAYER_STATE_PLAY'); subs.playerState('PLAYER_STATE_STOP');
+            await sees(sayEv('done'), 'done');
+            await sleep(200);
+            assert.strictEqual(d.state, 'paused', 'the user\'s pause kept');
+            calls.length = 0; c.clear();
+            c.send({ cmd: 'resume' });
+            await resumedAt(20000);
+        } finally { sayOff(); }
+        await idle();
+    });
+    await t('say while paused past the head before its first tick, then resumed (the say ended by the resume, or said first): no head replay, audio.m4a at the place', async () => {
+        sayOn();
+        try {
+            for (const said of [false, true]) {
+                await headPlay(said ? 'FFFFFFFFFS2' : 'FFFFFFFFFS1', 'hold');
+                d.cur.durationMs = 600000;
+                d.restart = { ms: 300000, paused: false };   // as a play with `at` past the 60 s head, before its first tick
+                c.send({ cmd: 'pause' });
+                await c.waitFor((x) => x.ev === 'state' && x.state === 'paused');
+                c.clear();
+                c.send({ cmd: 'say', text: 'Deep' });
+                await sees(sayEv('speaking'), 'speaking');
+                assert.deepStrictEqual(order(), ['list', 'audio.head.m4a', 'clip'], 'the clip, no list for it');
+                subs.playerState('PLAYER_STATE_PLAY');
+                if (said) { subs.playerState('PLAYER_STATE_STOP'); await sees(sayEv('done'), 'said'); await sleep(100); assert.strictEqual(d.state, 'paused'); }
+                c.clear();
+                c.send({ cmd: 'resume' });   // speaking: hush('resume', true), the same resume
+                if (!said) await sees(sayEv('done'), 'the say ended by the resume');
+                await c.waitFor((x) => x.ev === 'state' && x.state === 'playing' && x.buffering === true);
+                await sleep(100);
+                assert.ok(d.headWait, 'waiting for audio.m4a');
+                assert.deepStrictEqual(order(), ['list', 'audio.head.m4a', 'clip'], 'the head not given again');
+                assert.strictEqual(called('setTime').length, 0, 'no setTime past the head');
+                fs.writeFileSync(ctl, 'done');
+                await waitUntil(() => called('playFile').length === 3);
+                assert.strictEqual(order().slice(-1)[0], 'audio.m4a');
+                tick(300);
+                await waitUntil(() => called('setTime').length === 1);
+                assert.deepStrictEqual(called('setTime').map((x) => x.a.newTimeElapsed), [300000]);
+                await stopIdle();
+            }
+        } finally { sayOff(); }
+    });
+    await t('head: a say just said, then the car holds our sound (no times) when audio.m4a comes: setTime where the times stopped', async () => {
+        sayOn();
+        try {
+            await headPlay('FFFFFFFFFS3', 'hold');
+            tick(20000);
+            c.clear(); c.send({ cmd: 'say', text: 'Held' });
+            await sees(sayEv('speaking'), 'speaking');
+            subs.playerState('PLAYER_STATE_PLAY'); subs.playerState('PLAYER_STATE_STOP');
+            await sees(sayEv('done'), 'done');
+            await comes(() => order().slice(-1)[0] === 'audio.head.m4a', 'the head again after the clip: ' + order());
+            subs.playerState('PLAYER_STATE_PLAY');
+            tick(0); await comes(() => called('setTime').length > 0, 'setTime where it was');
+            assert.deepStrictEqual(called('setTime').map((x) => x.a.newTimeElapsed), [20000]);
+            tick(20000);
+            calls.length = 0;
+            await sleep(3500);   // no times: the car's player holds our file (a nav prompt)
+            fs.writeFileSync(ctl, 'full');
+            await waitUntil(() => called('setTime').length === 1);
+            const at = called('setTime')[0].a.newTimeElapsed;
+            assert.ok(at >= 20000 && at < 20500, 'where the times stopped: ' + at);
+            assert.strictEqual(path.basename(called('playFile').slice(-1)[0].a.path), 'audio.m4a');
+        } finally { sayOff(); }
+        await stopIdle();
+    });
+    await t('cluster list and say: no createPlaylist for the clip; the video\'s file after it gets the list again, the same next', async () => {
+        sayOn();
+        try {
+            c.clear();
+            c.send({ cmd: 'play', id: 'DemoVideo01', rect: '1280x720', next: [{ id: 'NextVideo01', title: 'N1', channel: 'K1' }, { id: 'NextVideo02', title: 'N2', channel: 'K2' }] });
+            await c.waitFor((x) => x.ev === 'state' && x.state === 'playing');
+            subs.playerState('PLAYER_STATE_PLAY'); tick(10000);
+            calls.length = 0; c.clear();
+            c.send({ cmd: 'say', text: 'Listed' });
+            await sees(sayEv('speaking'), 'speaking');
+            assert.deepStrictEqual(order(), ['clip'], 'no list for the clip');
+            subs.playerState('PLAYER_STATE_PLAY'); subs.playerState('PLAYER_STATE_STOP');
+            await sees(sayEv('done'), 'done');
+            await resumedAt(10000);
+            assert.deepStrictEqual(order(), ['clip', 'list', 'audio.m4a']);
+            assert.deepStrictEqual(listIds(called('createPlaylist')[0]), ['DemoVideo01', 'NextVideo01', 'NextVideo02']);
+        } finally { sayOff(); }
+        await idle();
+    });
+    await t('a new play\'s first time goes out even when the last play\'s went out just before (the throttle reset per play)', async () => {
+        if (!fs.existsSync(path.join(cache, 'DemoVideo02'))) mkVideo('DemoVideo02');
+        await playing(); tick(5000);
+        d.lastTimeEv = Date.now() + 60000;   // (as if the last play's time went out a moment ago)
+        c.clear();
+        c.send({ cmd: 'play', id: 'DemoVideo02', rect: '1280x720' });
+        await c.waitFor((x) => x.ev === 'state' && x.state === 'playing' && x.id === 'DemoVideo02');
+        subs.playerState('PLAYER_STATE_PLAY'); tick(1000);
+        await sees((x) => x.ev === 'time' && x.elapsed === 1000, 'the new play\'s first tick as a time');
+        await stopIdle();
+    });
+    await t('quality restart of a video with next: the video fetched again (not audio only), ytdec, its list again before the new playFile', async () => {
+        fs.writeFileSync(ctl, ''); fs.writeFileSync(ytlog, ''); setMode('ok');
+        const next = [1, 2, 3].map((n) => ({ id: 'NextVideo0' + n, title: 'N' + n, channel: 'K' + n }));
+        c.clear();
+        c.send({ cmd: 'play', id: 'FFFFFFFFFS5', rect: '1280x720', next: next });
+        await c.waitFor((x) => x.ev === 'state' && x.state === 'playing', 4000);
+        subs.playerState('PLAYER_STATE_PLAY'); tick(5000);
+        calls.length = 0; fs.writeFileSync(ytlog, ''); c.clear();
+        c.send({ cmd: 'quality', quality: '480' });
+        const st = await c.waitFor((x) => x.ev === 'state' && x.state === 'playing', 4000);
+        assert.strictEqual(st.audio, undefined, 'a video, not a song: ' + JSON.stringify(st));
+        assert.ok(fetchLog().argv.indexOf('--audio-only') < 0, 'a video fetch: ' + fetchLog().argv.join(' '));
+        assert.strictEqual(d.cur.audioOnly, false);
+        await waitUntil(() => spawns() >= 1);
+        assert.deepStrictEqual(order(), ['list', 'audio.m4a']);
+        assert.deepStrictEqual(listIds(called('createPlaylist')[0]), ['FFFFFFFFFS5', 'NextVideo01', 'NextVideo02', 'NextVideo03']);
+        await stopIdle();
     });
 
     const unplayable = () => subs.playbackErrorEvent({ event: 'ITEM_UNPLAYABLE' });
@@ -3685,7 +3977,7 @@ async function main() {
         await sleep(20);
         assert.strictEqual(called('connect').length, 0, 'not before the wait');
         await waitUntil(() => called('playFile').length === 1);
-        assert.deepStrictEqual(calls.map((x) => x.m).filter((m) => m !== 'sendButtonEvent'), ['disconnect', 'connect', 'playFile']);
+        assert.deepStrictEqual(calls.map((x) => x.m).filter((m) => m !== 'sendButtonEvent'), ['disconnect', 'connect', 'createPlaylist', 'playFile']);
         assert.strictEqual(path.basename(called('playFile')[0].a.path), 'audio.m4a');
         assert.ok(!c.evs.some((x) => x.ev === 'error'), JSON.stringify(c.evs));
         assert.strictEqual(ours().length, 1);
@@ -4183,6 +4475,12 @@ async function main() {
             const tls = byKey(await health(wx)).tls;
             assert.deepStrictEqual(tls, { ev: 'health', key: 'tls', ok: true, text: 'TLS to youtube.com works with the certificate date check skipped: wrong clock (2026-10-13)' });
             assert.deepStrictEqual(JSON.parse(fs.readFileSync(hctl + '.log', 'utf8')).argv, ['check', '--json', '--cache-dir', hcache, '--lease', lease, '--no-cert-time']);
+            // a yt-dlp update in use: the check loads that one too, and the row says so (every report showed the bundled
+            // 2026.10.26 while the fetches ran 2026.11.23)
+            const ux = hd();
+            ux.pyzArgs = () => ['--pyz', '/x/ytdlp/pyz/2026.11.23/ytdlp.pyz'];
+            assert.strictEqual(byKey(await health(ux)).ytdlp.text, 'yt-dlp 2026.10.26 (updated)');
+            assert.deepStrictEqual(JSON.parse(fs.readFileSync(hctl + '.log', 'utf8')).argv, ['check', '--json', '--cache-dir', hcache, '--lease', lease, '--pyz', '/x/ytdlp/pyz/2026.11.23/ytdlp.pyz']);
             fs.writeFileSync(hctl, 'expired');   // a clock ahead (expired certificates): no skip, the clock named
             assert.strictEqual(byKey(await health(hd())).tls.text, 'no TLS to youtube.com: wrong clock: 2030-01-01');
             fs.writeFileSync(hctl, 'ok');
@@ -5240,6 +5538,286 @@ async function main() {
         });
         dc.destroy();
         await dd.close();
+    }
+
+    // ======== 0.5.82 (local fork) Music: play {audio: true} (a song as audio only) and music {op} (ytmusic.js).
+    // Their own daemon and cache, online (a lease), signed out unless a test signs in
+    {
+        const mroot = path.join(tmp, 'music'), mcache = path.join(mroot, 'cache'), mctl = path.join(mroot, 'fetch.ctl'), mstate = path.join(mroot, 'state');
+        const macct = path.join(mstate, 'account.json'), mlease = path.join(mroot, 'lease.json'), mlogs = [];
+        mkdirp(mcache); mkdirp(mstate);
+        fs.writeFileSync(mlease, JSON.stringify({ interface: 'wlan0' }));
+        const md = new Daemon({ someip: someip, srcGen: srcGen, ytdec: fakeYtdec, cacheDir: mcache, logDir: mroot, sock: path.join(mroot, 'ctl.sock'),
+            watchdogMs: 800, tickMs: 100, keep: 5, stateDir: mstate, noSetuid: true, spare: false, resume: true, fetchRetryMs: [300],
+            fetcher: [process.execPath, path.join(__dirname, 'fake_ytfetch.js'), mctl], leaseFile: mlease,
+            accountFile: macct, ytRequest: fakeYt, log: (m) => mlogs.push(m) });
+        await md.start();
+        const mc = await client(md.opts.sock);
+        const msend = (m) => { mc.clear(); mc.send(m); };
+        const argv = () => JSON.parse(fs.readFileSync(mctl + '.log', 'utf8')).argv;
+        const spawns = () => ytdecLines().filter((l) => / argv /.test(l)).length;
+        const L = (f) => JSON.parse(fs.readFileSync(path.join(__dirname, f), 'utf8'));
+        const mSignIn = () => fs.writeFileSync(macct, JSON.stringify({ cid: 'x', sec: 'y', access: 'ACCESS-1', refresh: 'REFRESH-1', exp: Date.now() + 1e7 }), { mode: 0o600 });
+        const mSignOut = () => { try { fs.unlinkSync(macct); } catch (e) { /* none */ } };
+        const song = async (id, mode) => {
+            fs.writeFileSync(mctl, mode || '');
+            fs.writeFileSync(ytlog, ''); setMode('ok'); calls.length = 0;
+            msend({ cmd: 'play', id: id, rect: '1280x720', audio: true });
+            const st = await mc.waitFor((x) => x.ev === 'state' && x.state === 'playing', 5000);
+            subs.playerState('PLAYER_STATE_PLAY');
+            return st;
+        };
+        const mstop = async () => { msend({ cmd: 'stop' }); await mc.waitFor((x) => x.ev === 'state' && x.state === 'idle'); };
+        const musicEv = (op) => mc.waitFor((x) => x.ev === 'music' && x.op === op, 5000);
+        const musicCalls = () => yt.calls.filter((x) => x.url.indexOf('https://music.youtube.com/') === 0);
+
+        await t('music: hello names the cap; play audio: --audio-only, never --stream, no ytdec, state audio: true, plays on audio_ready alone', async () => {
+            msend({ cmd: 'hello', app: '0.6.74', lang: 'de', region: 'DE' });
+            assert.ok((await mc.waitFor((x) => x.ev === 'hello')).caps.indexOf('music') >= 0);
+            const st = await song('SONGSONG001');
+            assert.strictEqual(st.audio, true);
+            const a = argv();
+            assert.ok(a.indexOf('--audio-only') >= 0 && a.indexOf('--stream') < 0, JSON.stringify(a));
+            assert.deepStrictEqual(called('playFile').map((x) => x.a.path), [path.join(mcache, 'SONGSONG001', 'audio.m4a')]);
+            assert.ok(!mc.evs.some((x) => x.ev === 'state' && x.state === 'playing' && x.buffering), 'never buffering on a video');
+            tick(5000);
+            await sleep(300);
+            assert.strictEqual(spawns(), 0, 'no ytdec');
+            assert.ok(!fs.existsSync(path.join(mcache, 'SONGSONG001', 'video.h264')) && !fs.existsSync(path.join(mcache, 'SONGSONG001', 'index.bin')));
+        });
+
+        await t('music: seek, fill, video, quality and pause/resume on a song start no video work (no ytdec, no new fetch)', async () => {
+            const pid = JSON.parse(fs.readFileSync(mctl + '.log', 'utf8')).pid;
+            calls.length = 0;
+            msend({ cmd: 'seek', ms: 30000 });
+            await waitUntil(() => called('setTime').length > 0);
+            assert.deepStrictEqual(called('setTime').map((x) => x.a.newTimeElapsed), [30000], 'the player\'s own setTime only');
+            msend({ cmd: 'fill', on: true });
+            msend({ cmd: 'video', on: false });
+            msend({ cmd: 'quality', quality: '480' });
+            await sleep(400);
+            assert.strictEqual(JSON.parse(fs.readFileSync(mctl + '.log', 'utf8')).pid, pid, 'no fetch again (quality)');
+            assert.strictEqual(md.state, 'playing');
+            msend({ cmd: 'pause' });
+            await mc.waitFor((x) => x.ev === 'state' && x.state === 'paused');
+            msend({ cmd: 'resume' });
+            await mc.waitFor((x) => x.ev === 'state' && x.state === 'playing');
+            await waitUntil(() => called('playFile').length > 0);
+            tick(0);
+            await sleep(300);
+            assert.strictEqual(spawns(), 0, 'no ytdec at any of them');
+        });
+
+        await t('music: Repeat (loop) plays the song again from 0 with no ytdec; a stop keeps no position for it', async () => {
+            msend({ cmd: 'loop', on: true });
+            await sleep(50);
+            subs.playerState('PLAYER_STATE_PLAY');
+            tick(58000);
+            calls.length = 0;
+            subs.playerState('PLAYER_STATE_STOP');   // the file's end
+            await waitUntil(() => called('playFile').length > 0);
+            assert.ok(mlogs.some((l) => /^loop SONGSONG001: again from 0/.test(l)));
+            assert.ok(!mc.evs.some((x) => x.ev === 'state' && x.state === 'ended'), 'no ended');
+            tick(0);
+            await sleep(300);
+            assert.strictEqual(spawns(), 0);
+            msend({ cmd: 'loop', on: false });
+            await mstop();
+            assert.strictEqual(md.positions().SONGSONG001, undefined, 'never in Continue watching');
+            msend({ cmd: 'positions' });
+            assert.ok(!(await mc.waitFor((x) => x.ev === 'positions')).items.some((x) => x.id === 'SONGSONG001'));
+        });
+
+        await t('music: a cached song plays from its audio.m4a with no fetch; the same id as a video fetches again, then ytdec', async () => {
+            fs.unlinkSync(mctl + '.log');
+            await song('SONGSONG001');
+            assert.ok(!fs.existsSync(mctl + '.log'), 'its audio.m4a is enough');
+            await mstop();
+            fs.writeFileSync(mctl, 'done'); fs.writeFileSync(ytlog, ''); setMode('ok');
+            msend({ cmd: 'play', id: 'SONGSONG001', rect: '1280x720' });
+            const st = await mc.waitFor((x) => x.ev === 'state' && x.state === 'playing', 5000);
+            assert.strictEqual(st.audio, undefined);
+            assert.ok(argv().indexOf('--audio-only') < 0, 'a video fetch');
+            await waitUntil(() => spawns() === 1);
+            await mstop();
+        });
+
+        await t('music: a fetch that dies while a song plays fetches again as audio only (resumeFetch), never ytdec', async () => {
+            await song('SONGSONG002', 'hold');   // plays on the head, audio.m4a not there yet
+            assert.ok(argv().indexOf('--audio-only') >= 0);
+            const pid = JSON.parse(fs.readFileSync(mctl + '.log', 'utf8')).pid;
+            fs.writeFileSync(mctl, 'dead');
+            await waitUntil(() => mlogs.some((l) => /^fetch SONGSONG002: HTTP 403 - fetched again in 300 ms/.test(l)), 4000);
+            fs.writeFileSync(mctl, 'hold');
+            await waitUntil(() => { try { return JSON.parse(fs.readFileSync(mctl + '.log', 'utf8')).pid !== pid; } catch (e) { return false; } }, 4000);
+            const a = argv();
+            assert.ok(a.indexOf('--audio-only') >= 0 && a.indexOf('--stream') < 0, JSON.stringify(a));
+            fs.writeFileSync(mctl, 'full');
+            await sleep(300);
+            assert.strictEqual(spawns(), 0);
+            await mstop();
+        });
+
+        await t('music: a Music Premium refusal is no retry: the error at once', async () => {
+            fs.writeFileSync(mctl, 'err:This video is available to Music Premium members only');
+            msend({ cmd: 'play', id: 'SONGSONG003', rect: '1280x720', audio: true });
+            const e = await mc.waitFor((x) => x.ev === 'error', 5000);
+            assert.ok(/Music Premium/.test(e.msg), e.msg);
+            assert.ok(!mc.evs.some((x) => x.ev === 'retry'), 'no retry');
+        });
+
+        // Added 2026-12-09 in a local fork of RideTube (upstream #25 on the Music build): README.md, This fork.
+        await t('music: a song with next: the cluster\'s list is the song (its artist without " - Topic") then the songs; no ytdec', async () => {
+            const sdir = path.join(mcache, 'SONGSONG004');
+            mkdirp(sdir);
+            fs.writeFileSync(path.join(sdir, 'meta.json'), JSON.stringify({ id: 'SONGSONG004', title: 'Song four', channel: 'Song Artist - Topic', duration_s: 200 }));
+            fs.writeFileSync(path.join(sdir, 'audio.m4a'), 'x');
+            fs.writeFileSync(ytlog, ''); setMode('ok'); calls.length = 0;
+            msend({ cmd: 'play', id: 'SONGSONG004', rect: '1280x720', audio: true,
+                next: [{ id: 'SONGSONG005', title: 'Song five', channel: 'Song Artist' }, { id: 'SONGSONG006', title: 'Song six', channel: 'Other Artist' }] });
+            await mc.waitFor((x) => x.ev === 'state' && x.state === 'playing', 5000);
+            subs.playerState('PLAYER_STATE_PLAY');
+            const cp = called('createPlaylist')[0];
+            assert.ok(cp, 'the list given');
+            const text = (it, k) => it.metadata.find((m) => m.key === k).value.stringValue;
+            assert.deepStrictEqual(cp.a.newPlaylist.map((it) => [it.id.toString('ascii'), text(it, 'TITLE'), text(it, 'ARTIST')]),
+                [['SONGSONG004', 'Song four', 'Song Artist'], ['SONGSONG005', 'Song five', 'Song Artist'], ['SONGSONG006', 'Song six', 'Other Artist']]);
+            tick(3000); await sleep(300);
+            assert.strictEqual(spawns(), 0, 'no ytdec');
+            await mstop();
+        });
+
+        await t('music search: 3 WEB_REMIX requests (songs, albums, artists), hello\'s hl and gl, no Authorization even signed in; parsed', async () => {
+            mSignIn(); yt.calls.length = 0;
+            const ans = { EgWKAQIIAWoKEAMQBBAJEAoQBQ: 'music_search_songs.json', EgWKAQIYAWoKEAMQBBAJEAoQBQ: 'music_search_albums.json', EgWKAQIgAWoKEAMQBBAJEAoQBQ: 'music_search_artists.json' };
+            yt.music = (ep, h, b) => ({ status: 200, body: JSON.stringify(L(ans[String(b.params).replace(/=+$/, '')])) });
+            msend({ cmd: 'music', op: 'search', q: ' daft punk ' });
+            const e = await musicEv('search');
+            assert.strictEqual(e.q, 'daft punk');
+            assert.deepStrictEqual([e.songs.length, e.albums.length, e.artists.length], [20, 20, 8]);
+            assert.deepStrictEqual(e.songs[0], { id: 'ep76vmKxtfI', title: 'Fresh', channel: 'Daft Punk', duration_s: 245, music: true, meta: ['Homework'] });
+            assert.deepStrictEqual(e.albums[0], { id: 'MPREb_K8qWMWVqXGi', title: 'Random Access Memories', sub: 'Album • Daft Punk • 2013' });
+            assert.deepStrictEqual(e.artists[0], { id: 'UCRr1xG_2WIDs18a6cIiCxeA', title: 'Daft Punk', sub: 'Artist • 68.5M monthly audience' });
+            const r = musicCalls();
+            assert.strictEqual(r.length, 3);
+            assert.deepStrictEqual(r.map((x) => x.body.params).sort(), ['EgWKAQIIAWoKEAMQBBAJEAoQBQ==', 'EgWKAQIYAWoKEAMQBBAJEAoQBQ==', 'EgWKAQIgAWoKEAMQBBAJEAoQBQ=='].sort());
+            r.forEach((x) => {
+                assert.strictEqual(x.url, 'https://music.youtube.com/youtubei/v1/search?prettyPrint=false');
+                assert.strictEqual(x.headers, null, 'anonymous, signed in or not');
+                assert.deepStrictEqual(x.body.context, { client: { clientName: 'WEB_REMIX', clientVersion: '1.20251201.01.00', hl: 'de', gl: 'DE' } });
+                assert.strictEqual(x.body.query, 'daft punk');
+            });
+            mSignOut();
+        });
+
+        await t('music album, artist, queue: parsed; radio sends isAudioOnly and the seed', async () => {
+            yt.calls.length = 0;
+            yt.music = (ep, h, b) => ({ status: 200, body: JSON.stringify(L(b.browseId === 'MPREb_K8qWMWVqXGi' ? 'music_album.json' : b.browseId ? 'music_artist.json' : 'music_next_radio.json')) });
+            msend({ cmd: 'music', op: 'album', id: 'MPREb_K8qWMWVqXGi' });
+            const al = await musicEv('album');
+            assert.deepStrictEqual([al.id, al.title, al.sub, al.items.length], ['MPREb_K8qWMWVqXGi', 'Random Access Memories', 'Daft Punk • Album • 2013', 13]);
+            assert.deepStrictEqual(al.items[0], { id: 'IluRBvnYMoY', title: 'Give Life Back to Music', channel: 'Daft Punk', duration_s: 276, music: true, meta: ['Random Access Memories'] });
+            msend({ cmd: 'music', op: 'artist', id: 'UCRr1xG_2WIDs18a6cIiCxeA' });
+            const ar = await musicEv('artist');
+            assert.strictEqual(ar.title, 'Daft Punk');
+            assert.strictEqual(ar.items.length, 5);
+            assert.ok(ar.albums.length > 0 && ar.albums.every((x) => /^MPREb_/.test(x.id)), JSON.stringify(ar.albums));
+            msend({ cmd: 'music', op: 'queue', id: 'RDAMVMep76vmKxtfI', video: 'ep76vmKxtfI' });
+            const q = await musicEv('queue');
+            assert.strictEqual(q.items.length, 50);
+            assert.strictEqual(q.items[0].id, 'ep76vmKxtfI', 'the seed first');
+            assert.ok(q.items.every((x) => x.music === true));
+            const nx = musicCalls().filter((x) => /\/next\?/.test(x.url))[0];
+            assert.deepStrictEqual([nx.body.playlistId, nx.body.videoId, nx.body.isAudioOnly, nx.headers], ['RDAMVMep76vmKxtfI', 'ep76vmKxtfI', true, null]);
+        });
+
+        await t('music: a bad id or query answers an error and sends nothing', async () => {
+            yt.calls.length = 0;
+            const bad = [{ op: 'album', id: '../x' }, { op: 'album', id: 'MPREb_ab/cdef' }, { op: 'album', id: 'MPREb_' + 'a'.repeat(74) }, { op: 'album', id: 'UCRr1xG_2WIDs18a6cIiCxeA' },
+                { op: 'artist', id: 'MPREb_K8qWMWVqXGi' }, { op: 'artist', id: ['UCRr1xG_2WIDs18a6cIiCxeA'] }, { op: 'queue', id: 'PLxyz' }, { op: 'queue', id: 'RDAMVMx', video: '../etc/pass' },
+                { op: 'search', q: 'x'.repeat(201) }, { op: 'search', q: '   ' }, { op: 'search', q: 5 }];
+            for (const b of bad) {
+                msend(Object.assign({ cmd: 'music' }, b));
+                const e = await musicEv(b.op);
+                assert.strictEqual(e.error, b.op === 'search' ? 'bad query' : 'bad id', JSON.stringify(b));
+            }
+            msend({ cmd: 'music', op: 'nope' });
+            assert.strictEqual((await musicEv('nope')).error, 'bad op');
+            assert.strictEqual(musicCalls().length, 0, 'nothing sent');
+        });
+
+        await t('music: Liked songs (playlist LM): signed out sends nothing; VLLM 200; VLLM 400 then WEB_REMIX 200; both refused: an error', async () => {
+            yt.calls.length = 0; mSignOut();
+            msend({ cmd: 'playlist', id: 'LM' });
+            assert.strictEqual((await mc.waitFor((x) => x.ev === 'playlist' && x.id === 'LM')).error, 'signed out');
+            assert.strictEqual(yt.calls.length, 0);
+            mSignIn();
+            yt.browse = (h, b) => (b.browseId === 'VLLM' ? { status: 200, body: JSON.stringify(BROWSE) } : { status: 404, body: '' });
+            msend({ cmd: 'playlist', id: 'LM' });
+            let e = await mc.waitFor((x) => x.ev === 'playlist' && x.id === 'LM');
+            assert.ok(e.items.length > 0 && e.items.every((x) => x.music === true), JSON.stringify(e));
+            assert.strictEqual(musicCalls().length, 0, 'VLLM answered: no WEB_REMIX');
+            yt.browse = () => ({ status: 400, body: '{}' });
+            yt.music = (ep, h, b) => (b.browseId === 'FEmusic_liked_videos' && h && h.Authorization === 'Bearer ACCESS-1' ? { status: 200, body: JSON.stringify(L('music_album.json')) } : { status: 403, body: '{}' });
+            msend({ cmd: 'playlist', id: 'LM' });
+            e = await mc.waitFor((x) => x.ev === 'playlist' && x.id === 'LM');
+            assert.strictEqual(e.items.length, 13);
+            assert.ok(e.items.every((x) => x.music === true));
+            assert.ok(mlogs.some((l) => l === 'music liked: tvhtml5 VLLM 400, web_remix FEmusic_liked_videos 200 13 items'), mlogs.filter((l) => /liked/.test(l)).join('\n'));
+            yt.music = () => ({ status: 403, body: '{}' });
+            msend({ cmd: 'playlist', id: 'LM' });
+            e = await mc.waitFor((x) => x.ev === 'playlist' && x.id === 'LM');
+            assert.strictEqual(e.error, 'feed offline');
+            mSignOut();
+        });
+
+        await t('music mixes: signed out: an error, nothing sent; 401, a refresh, then 403: not offered; 200: the RDTMAK mixes', async () => {
+            yt.calls.length = 0;
+            msend({ cmd: 'music', op: 'mixes' });
+            assert.strictEqual((await musicEv('mixes')).error, 'signed out');
+            assert.strictEqual(musicCalls().length, 0);
+            mSignIn();
+            yt.token = () => ({ access_token: 'ACCESS-2', expires_in: 3600 });
+            let n = 0;
+            yt.music = (ep, h) => ({ status: n++ ? 403 : 401, body: '{}' });
+            msend({ cmd: 'music', op: 'mixes' });
+            assert.strictEqual((await musicEv('mixes')).error, 'not offered');
+            assert.deepStrictEqual(musicCalls().map((x) => x.headers.Authorization), ['Bearer ACCESS-1', 'Bearer ACCESS-2'], 'one refresh');
+            yt.music = (ep, h, b) => ({ status: 200, body: JSON.stringify(L('music_home_mixes.json')) });
+            msend({ cmd: 'music', op: 'mixes' });
+            assert.deepStrictEqual((await musicEv('mixes')).items.map((x) => x.id), ['RDTMAKdemoSupermix000000000000000000', 'RDTMAKdemoMix1000000000000000000000']);
+            mSignOut();
+        });
+
+        await t('music: neither the log nor a log report holds the query, a title or a token', async () => {
+            mSignIn();
+            yt.music = (ep, h, b) => ({ status: 200, body: JSON.stringify(L(b.params === 'EgWKAQIIAWoKEAMQBBAJEAoQBQ==' ? 'music_search_songs.json' : 'music_album.json')) });
+            msend({ cmd: 'music', op: 'search', q: 'zqxsecret' });
+            await musicEv('search');
+            msend({ cmd: 'music', op: 'mixes' });
+            await musicEv('mixes');
+            const log = mlogs.join('\n'), rep = md.report('0.6.74').log;
+            assert.ok(mlogs.some((l) => /^music search: web_remix search 200 20 items \d+ ms, q 9 chars$/.test(l)), log);
+            [log, rep].forEach((x) => ['zqxsecret', 'Bearer', 'ACCESS-', 'Give Life Back', 'Fresh'].forEach((w) => assert.ok(x.indexOf(w) < 0, w)));
+            mSignOut();
+        });
+
+        await t('music: an answer over 8 MiB is refused (ytRequest\'s cap), the op answers an error', async () => {
+            const srv = require('http').createServer((q, r) => { r.writeHead(200); r.end(Buffer.alloc(9 << 20, 32)); });
+            await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+            const url = 'http://127.0.0.1:' + srv.address().port;
+            const got = [];
+            const acc = new ytdjs.Account({ log: () => {}, accountFile: path.join(mroot, 'none.json'), ytTimeoutMs: 5000,
+                ytRequest: (m, u, h, b, t) => ytdjs.ytRequest(m, u.replace('https://music.youtube.com', url), h, b, t) }, () => {});
+            const mu = new (require('../ytmusic.js').Music)({ log: () => {} }, (o) => got.push(o), acc);
+            await mu.run({ op: 'album', id: 'MPREb_K8qWMWVqXGi' });
+            srv.close();
+            assert.deepStrictEqual(got, [{ ev: 'music', op: 'album', id: 'MPREb_K8qWMWVqXGi', error: 'feed offline' }]);
+        });
+
+        yt.music = null;
+        mc.destroy();
+        await md.close();
     }
 
     c.destroy();

@@ -1,4 +1,4 @@
-# Car day safety: YouTube (RideTube fork, jap_ridetube 0.6.73, service jap-ridetube-d 0.5.81)
+# Car day safety: YouTube (RideTube fork, jap_ridetube 0.6.74, service jap-ridetube-d 0.5.82)
 
 The first install of this fork on the G01 X3 (iDrive 7). Parked the whole time, in P, about 30 minutes. Nothing in
 this repo has touched the car yet (written 2026-11-27; Picture while driving, Typing while driving and Read aloud added the
@@ -188,11 +188,90 @@ with service 0.5.81 or newer (the menu entry shows only with a service that has 
 - Undo: none needed. The file goes by itself after one download or 10 minutes, at Turn off, and when the service
   stops; the next start deletes one a crash left.
 
+## 9b. Step J: Music (app 0.6.74 with service 0.5.82, parked, staged)
+
+The first car test of Music (added 2026-12-09). A parked, staged ladder: each step is small, ends with Close so the next
+starts clean, and is logged. Nothing in it changes a setting for good or touches another app.
+
+**Before you start:** Steps A to E are done, and app 0.6.74 with service 0.5.82 is installed (from the Store's
+RideTube Plus 0.6.74, which installs the service first). Parked in P, engine running, the phone hotspot `Online`. The
+crash-loop rules in section 1 apply. After each step: menu > **Collect logs for Claude** (section 9a, no SSH), and send
+the file with the step's photos.
+
+- [ ] **J1, trivial (nothing new used):** play any video for 30 s: picture and sound as before. Run the Health check:
+      every row green. The chip row now has **Music** after Home (it shows only when the service says it has Music).
+      Undo: Close.
+- [ ] **J2, search only (nothing plays):** Music > **Search music**, type "Daft Punk". Within about 5 s: Songs, Albums,
+      Artists. The log has three lines `music search: web_remix search 200 <n> items <ms> ms, q 9 chars` (the query only
+      as its length). Undo: leave the page.
+- [ ] **J3, one song, the sound only:** press the first song. Sound within about 5 s; the screen is the audio-only
+      view titled **Music** (no picture, no "The picture comes back in P" line), the album under the title. The car's
+      media screen and the cluster show the title, the artist and the art: photograph both. Turn the volume knob. Then
+      Close. The log: `fetch <id>` lines with no `window` (no `--stream`), a `playFile` of `audio.m4a`, and no `ytdec`
+      line for that song.
+- [ ] **J4, the list and the steering wheel:** open an album, play track 1. Steering wheel next: track 2. Previous
+      within 3 s: track 1; previous after 3 s: the song from its start. Hold next: it seeks. The screen's big previous /
+      next skip songs too. Then Close.
+- [ ] **J5, on by itself with the app hidden, then radio:** on an album's last track drag the bar to about 20 s before
+      the end, then press the HMI's Home so the app is hidden. The next song (YouTube Music's radio) starts by itself:
+      time the gap and say whether the source switch is heard. Back in the app: turn **Repeat** on, let a song end: it
+      plays again. Repeat off, Close. The log: `music queue: web_remix next 200 <n> items`.
+- [ ] **J6, the library (signed in):** Music > **Liked songs**, then a playlist under Your playlists, then the Mixes row.
+      The log: `music liked: tvhtml5 VLLM <status>` (and, when that one is refused,
+      `music liked: web_remix FEmusic_liked_videos <status>`) and `music mixes: web_remix FEmusic_home <status>`.
+      "Your mixes are not offered for this sign-in" under Mixes is an allowed result: send the log either way.
+- [ ] **J7, Typing while driving off:** untick the setting, put the car in D with your foot on the brake, press
+      **Search music**: "Typing works only in P (Park)" and no keyboard. Back in P: the keyboard opens. Tick the setting
+      again.
+- **Stop at once** (Close, then section 10) if: a picture shows for a song; the sound stops between songs while the app
+  is hidden; MainApp restarts; the Health check fails.
+- Undo of the service, over SSH: `/var/opt/mgu-deploy/mgu-deploy.sh rollback jap-ridetube-d --yes`. With the older
+  service the app hides Music by itself.
+
+## 9c. Step K: the fixes taken from upstream RideTube (app 0.6.74 with service 0.5.82, parked, staged)
+
+Added 2026-12-09: upstream's sound fixes, volume pill, cluster list and touchpad pointer, cherry-picked onto this build,
+plus the two Music fixes. The silent-sound fixes (K2 to K5) can only be proven on a car: the desk tests fake BMW's
+player. Same rules as Step J: parked in P, engine running, the hotspot `Online`; each step ends with Close, then menu >
+**Collect logs for Claude** (section 9a) and send the file with the step's photos. Nothing here changes a setting.
+
+- [ ] **K1, the volume pill (#27):** play a video, turn the volume knob up two clicks, down two, then mute and unmute.
+      The pill at the top shows the car's 0-100 level and follows the knob; muted it shows no number. The app log:
+      `volume: visual <n>/100` (or `volume: raw <n>/60` if this car never sends the 0-100 volume: say which). Close.
+- [ ] **K2, sound after a long pause (5281ec8):** play a video, pause it for at least 60 s, press play once. The sound
+      comes back on that one press. The service log: `connect {...}` and, if the car kept our source, `leftover
+      connection <n> (CS_...) disconnect` then a second `connect {..."amError":"E_OK"}`. Close.
+- [ ] **K3, the next video's sound (4bbb808):** let a video end into the next by autoplay, then press next on the
+      steering wheel. Both play with sound. If the car refused at first, the log shows `audio start: ... E_NOT_POSSIBLE
+      - again in 1000 ms` and a later `audio: audio.m4a (... B) to the player` (or `audio.head.m4a`). Close.
+- [ ] **K4, a nav prompt during the start (d4c3fd4):** route guidance on, play a video that is not cached and let a nav
+      prompt speak within its first 20 s. After the prompt the video goes on from where it was, no jump ahead. The log:
+      `audio: head -> full at <ms>` close to where the prompt started. Close.
+- [ ] **K5, a deep resume paused at once (d4454aa):** from Continue watching resume a video past its first minute and
+      press pause before it starts; then press play. It plays with sound at that place, no error screen. The log:
+      `audio: past the head at <ms>, waiting for audio.m4a`, then `audio: audio.m4a (... B) to the player`, and no
+      `ITEM_UNPLAYABLE`. Close.
+- [ ] **K6, the cluster and head-up display list (#25):** play a video from a row of Home: the cluster's (and the
+      head-up display's) media list shows it and the next 5 of the row; photograph it. Play a Liked song: its artist
+      shows without " - Topic". The log has no `cluster list: off`; if it does, note the firmware: playback must be
+      unchanged either way. Close.
+- [ ] **K7, the touchpad pointer (578589b):** on a full-screen video, one finger on the controller's touchpad: the white
+      pointer shows over the picture and follows the finger. Close.
+- [ ] **K8, Read aloud across a pause:** Read aloud on; play a video, pause it, press the title's Read aloud: the title
+      is said; press play: the video's sound comes back at the same place. Read aloud off again. Close.
+- [ ] **K9, the menu and the health check:** the HMI menu shows "Music" once (its own entry, no "Music" among the
+      searches). Music > Liked songs: artists without " - Topic". Health check: the yt-dlp row reads `(bundled)` or
+      `(updated)`, green. Close.
+- **Stop at once** (Close, then section 10) if: the sound stays silent after a play press (K2, K3, K5); the video jumps
+  ahead after a prompt (K4); MainApp restarts.
+
 ## 10. Stop at once (Close, then Store > YouTube > Remove) if
 
 - with Picture while driving **off**, the picture shows in N, D or R, or while the car rolls (on, it is meant to);
 - with Typing while driving **off**, the keyboard opens in N, D or R (on, it is meant to);
 - Read aloud speaks without a press, or leaves the video paused or silent after it (roll the service back: Step I's undo);
+- a song (Music) shows a picture, or the sound stops between songs while the app is hidden (Step J);
+- a play press leaves the sound silent, or a prompt makes the video jump ahead (Step K);
 - the HMI or the sound misbehaves, or anything BMW shows is covered;
 - the Health check fails again and again, or the app crashes (remove it, never reinstall it).
 
@@ -225,3 +304,9 @@ with service 0.5.81 or newer (the menu entry shows only with a service that has 
 | The no-internet note follows the Store's uplink | Proven against a status file; untested with the real uplink: Step F |
 | Collect logs for Claude: car-logs.sh's files and sleep sections, read-only, into one `.tar.gz` (never a link, a hard link, an odd name, the Store's settings or tokens), redacted, capped (4 MiB a file, 24 MiB of files, 20 s a command, 90 s in all, a hung command killed and named); served once (the token in the URL fragment, 401, 429 after 10 wrong), off after the download or 10 minutes; the file deleted and the rule removed on every way out | Proven against fakes on Node 8: idrive7-apps `test/ridetube_plus/carlogs.test.js` (a copy of a unit's files, a fake firewall and fake commands) and `carlogs_page.test.js`, and the app's page in `kit/tools/test_ridetube.js` |
 | The unit's own commands on this firmware (systemctl, journalctl, ps, df, dmesg, pidof), the car hotspot's address on `wlan_bridge`, the rule letting the phone in, the phone's browser saving the file | Untested: section 9a |
+| Music: the page and its states, Search music under Typing while driving, a song sent as `audio:true`, no video drawn and the gate off for a song (parked, setting on), the next song on its end (the app hidden, the hold kept, the radio waited for), the radio after the list, Repeat, failures (3 stop, offline none), previous / next (screen, wheel), an older service hides it, the app after a restart | Proven: `kit/tools/test_ridetube.js` (Music model, Music); deliberate breaks caught: `tools/mutate_music.py --app`; screens: `tools/shoot.js` 20 to 29 |
+| The service's song: `ytfetch.py --audio-only` (no video, no stream), no ytdec on any path (seek, fill, video, quality, pause, loop, a restart), no place kept, Liked songs' two paths, search sent with no token, bad ids sending nothing | Proven against fakes (`native/jap-ridetube-d/test/test_ytd.js`, `test/test_ytfetch.py`, `tools/test_sequences.js`); deliberate breaks caught: `tools/mutate_music.py`. Live on claudius-vm: a public song fetched audio-only, tagged, with its cover (2026-12-09) |
+| music.youtube.com's search, albums, artists and radio, anonymously | Proven from the Mac on 2026-12-09 (the job's probes); the car's network path untested: Step J2, J5 |
+| Liked songs and mixes with the car's TV sign-in; the gap between songs; what the media screen and cluster show for a song; memory and timing on the head unit | Untested: Step J3 to J6 |
+| Upstream's sound fixes (reconnect after a pause, 10 s of asking again on a refused sound, a held head switch, the deep resume), also with Read aloud, a song and a quality restart | Proven against a fake BMW player: `test_ytd.js`, `tools/mutate_upstream.py`; untested on this car: Step K2 to K5, K8 |
+| The cluster's and head-up display's list, the 0-100 visual volume, the touchpad pointer over a full-screen video | Proven in the stubbed head unit and the service tests; on this firmware untested: Step K1, K6, K7 |

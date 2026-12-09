@@ -271,5 +271,19 @@
   "3. Save the file, then send it to Claude": "3. Enregistrez le fichier, puis envoyez-le à Claude",
   "The file is kept for {minutes} min": "Le fichier est gardé {minutes} min",
   "Downloaded. The file is gone from the car.": "Téléchargé. Le fichier n'est plus dans la voiture.",
-  "Could not collect the logs: {error}": "Impossible de collecter les logs : {error}"
+  "Could not collect the logs: {error}": "Impossible de collecter les logs : {error}",
+  "Search music": "Rechercher de la musique",
+  "Songs": "Titres",
+  "Albums": "Albums",
+  "Artists": "Artistes",
+  "Liked songs": "Titres aimés",
+  "Your playlists": "Vos playlists",
+  "Mixes": "Mix",
+  "Top songs": "Titres populaires",
+  "{count} song|{count} songs": "{count} titre|{count} titres",
+  "Your liked songs and playlists": "Vos titres aimés et vos playlists",
+  "Your mixes are not offered for this sign-in. Radio from any song still works": "Vos mix ne sont pas proposés pour cette connexion. La radio de chaque titre fonctionne quand même",
+  "No songs found": "Aucun titre trouvé",
+  "Music: the sound plays through the car": "Musique : le son passe par la voiture",
+  "Music needs RideTube service 0.5.82": "La musique requiert le service RideTube 0.5.82"
 }

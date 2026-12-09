@@ -1,6 +1,7 @@
 'use strict';
 // Reproducible command-sequence tests against the real daemon and Unix control socket.
 // From marilykinson-glitch/ridetube (tools/test_sequences.js), with the stop-then-quality case added.
+// Modified 2026-12-09 in a local fork of RideTube (Music: audio-only plays, play {audio: true}): README.md, This fork.
 // Run: node tools/test_sequences.js --seed 12345 --cases 12
 // A failure exits 1 and records its seed, timing profile, commands and final state.
 // The real daemon, real child-process lifecycle and real socket are exercised.
@@ -18,6 +19,7 @@ const { Daemon } = require('../native/jap-ridetube-d/ytd');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const videos = ['SEQVIDEO001', 'SEQVIDEO002'];
+const song = { cmd: 'play', id: 'SEQSONG0001', quality: '720', fill: false, rect: '1280x720', audio: true };   // Music: not cached, fetched audio only
 if (process.argv.includes('--help')) {
     console.log('node tools/test_sequences.js [--seed 12345] [--cases 12] [--scenario NAME] [--delay 0|80] [--out PATH]');
     process.exit(0);
@@ -74,6 +76,14 @@ const fixed = [
     makeScenario('seek-fill-stop', [{ cmd: 'seek', ms: 5000 }, { cmd: 'fill', on: true }, { cmd: 'stop' }], 30),
     makeScenario('play-then-stop', [{ cmd: 'play', id: videos[1], quality: '480', fill: true, rect: '1280x720' }, { cmd: 'stop' }], 30),
     makeScenario('stop-then-quality', [{ cmd: 'stop' }, { cmd: 'quality', quality: '480' }], 30),   // quality during the stop's teardown
+    makeScenario('play-then-quality', [{ cmd: 'play', id: videos[1], quality: '720', fill: false, rect: '1280x720' }, { cmd: 'quality', quality: '480' }], 30),   // the new play's, not the one before
+    // a song (audio only) and what comes during its start: none of it may start video work (no ytdec)
+    makeScenario('audio-play-stop', [song, { cmd: 'stop' }], 30),
+    makeScenario('audio-play-seek', [song, { cmd: 'seek', ms: 5000 }], 30),
+    makeScenario('audio-play-quality', [song, { cmd: 'quality', quality: '480' }], 30),
+    makeScenario('audio-play-pause', [song, { cmd: 'pause' }], 30),
+    makeScenario('audio-fill-seek', [song, { cmd: 'fill', on: true }, { cmd: 'seek', ms: 30000 }], 150),
+    makeScenario('audio-then-video', [song, { cmd: 'play', id: videos[1], quality: '480', fill: true, rect: '1280x720' }], 150),
 ];
 const choices = [
     { cmd: 'pause' }, { cmd: 'resume' }, { cmd: 'stop' },
@@ -97,22 +107,22 @@ for (let i = 0; i < cases; i++) {
 function apply(expected, command) {
     switch (command.cmd) {
     case 'play': {
-        if (expected.id) expected.saved[expected.id] = expected.elapsed;
-        const saved = expected.saved[command.id] || 0;
+        if (expected.id && !expected.audio) expected.saved[expected.id] = expected.elapsed;   // (a song keeps no place)
+        const saved = command.audio ? 0 : expected.saved[command.id] || 0;
         Object.assign(expected, {
             id: command.id, state: 'playing', height: Number(command.quality),
-            fill: command.fill, elapsed: saved > 10000 ? saved : 0,
+            fill: command.fill, elapsed: saved > 10000 ? saved : 0, audio: !!command.audio,
         });
         break;
     }
     case 'stop':
-        if (expected.id) expected.saved[expected.id] = expected.elapsed;
+        if (expected.id && !expected.audio) expected.saved[expected.id] = expected.elapsed;
         expected.state = 'idle'; expected.id = null;
         break;
     case 'pause': if (expected.state !== 'idle') expected.state = 'paused'; break;
     case 'resume': if (expected.state !== 'idle') expected.state = 'playing'; break;
-    case 'quality': if (expected.state !== 'idle') expected.height = Number(command.quality); break;
-    case 'fill': if (expected.state !== 'idle') expected.fill = command.on; break;
+    case 'quality': if (expected.state !== 'idle' && !expected.audio) expected.height = Number(command.quality); break;   // a song: no quality
+    case 'fill': if (expected.state !== 'idle' && !expected.audio) expected.fill = command.on; break;
     case 'seek': if (expected.state !== 'idle') expected.elapsed = command.ms; break;
     }
 }
@@ -236,6 +246,9 @@ async function run(scenario, delay) {
             if (!equal) differences.push(key + ': expected ' + expected[key] + ', got ' + actual[key]);
         }
         if (actual.connections > 1) differences.push('multiple audio connections: ' + actual.connections);
+        if (expected.audio && expected.state !== 'idle' && (daemon.child || !daemon.cur || !daemon.cur.audioOnly)) differences.push('a song started video work, or is no song');
+        const ytdecs = (() => { try { return fs.readFileSync(process.env.FAKE_YTDEC_LOG, 'utf8').split('\n').filter((l) => / argv .*SEQSONG0001/.test(l)).length; } catch (e) { return 0; } })();
+        if (ytdecs) differences.push('ytdec ran for a song: ' + ytdecs);
         if (expected.state === 'idle' && (daemon.child || daemon.fetcher || actual.connections || actual.audioRunning)) {
             differences.push('resources still active after Stop');
         }

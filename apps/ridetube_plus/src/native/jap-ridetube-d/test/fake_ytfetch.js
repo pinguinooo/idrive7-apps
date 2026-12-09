@@ -11,7 +11,8 @@
 // WP8 --stream A,B [--video-dir V]: says {ev:stream, dir, stored, from_ms (--start-ms or 0), behind_ms 45000 (<ctl>.behind: that),
 // fragment, fragments...} after meta and writes index.bin / video.h264* in V, or in <dir>/win when there is no V or <ctl> says
 // "flashwin" at start; when <ctl> says "spill" at start, {ev:spill, dir} and the whole video in <dir>. The audio and meta.json always
-// go in <dir>. Its video events' ms start at from_ms (a spill: 0) (+5000, +12000). --video-only: no audio steps or files. Every stdin line after
+// go in <dir>. Its video events' ms start at from_ms (a spill: 0) (+5000, +12000). --video-only: no audio steps or files. --audio-only
+// (Music): no video steps or files; done (and exit) once the audio is ready. Every stdin line after
 // the job (the daemon's "pos <ms>") is appended to <ctl>.stdin (emptied when a job starts). <ctl> "trim" while running: one
 // {ev:trim, ms:30000, bytes:1048576}. A done ends the process even with stdin open. <ctl>.slow: SIGTERM exits only after that many ms.
 const fs = require('fs');
@@ -41,7 +42,7 @@ if (args[0] === 'extract') {
 }
 const mode = () => { try { return fs.readFileSync(ctl, 'utf8').trim(); } catch (e) { return ''; } };
 const argOf = (n) => (args.indexOf(n) >= 0 ? args[args.indexOf(n) + 1] : undefined);
-const stream = args.indexOf('--stream') >= 0, videoOnly = args.indexOf('--video-only') >= 0;
+const stream = args.indexOf('--stream') >= 0, videoOnly = args.indexOf('--video-only') >= 0, audioOnly = args.indexOf('--audio-only') >= 0;
 const start = mode(), withHead = (start === 'head' || start === 'hold') && !videoOnly, spill = stream && start === 'spill';
 const fromMs = spill ? 0 : Number(argOf('--start-ms')) || 0;   // a spill fetches the whole video, from 0
 fs.writeFileSync(ctl + '.log', JSON.stringify({ argv: [ctl].concat(args), served: served, env: Object.keys(process.env), cwd: process.cwd(), uid: process.getuid(), pid: process.pid }));
@@ -64,7 +65,7 @@ if (!videoOnly) steps.push(
     () => { failStart(); fs.writeFileSync(path.join(dir, 'audio.m4a.part'), 'a'); say({ ev: 'audio', pct: 50 }); },
     () => { if (withHead) { fs.writeFileSync(path.join(dir, 'audio.head.m4a'), 'h'); say({ ev: 'audio_head', ms: 60000, bytes: 1 }); } else audioReady(); });
 else steps.push(failStart);
-steps.push(
+if (!audioOnly) steps.push(
     () => { fs.writeFileSync(path.join(vdir, 'index.bin'), 'i'); fs.writeFileSync(path.join(vdir, 'video.h264.part'), 'v'); say({ ev: 'video', ms: fromMs + 5000, frames: 150, bytes: 1, pct: 8 }); },
     () => say({ ev: 'video', ms: fromMs + 12000, frames: 360, bytes: 2, pct: 20 }));
 let i = 0;
@@ -72,6 +73,7 @@ const t = setInterval(() => {
     if (i < steps.length) return steps[i++]();
     const m = mode();
     if (!full && (start === 'head' || m === 'full' || m === 'done')) audioReady();
+    if (audioOnly && full) { say({ ev: 'done' }); clearInterval(t); process.stdin.destroy(); return undefined; }
     if (m === 'trim' && !trimmed) { trimmed = true; say({ ev: 'trim', ms: 30000, bytes: 1048576 }); }
     if (m === 'done') { fs.renameSync(path.join(vdir, 'video.h264.part'), path.join(vdir, 'video.h264')); say({ ev: 'done' }); clearInterval(t); process.stdin.destroy(); }
     if (m === 'error' || m === 'dead') { say({ ev: 'error', msg: 'HTTP 403' }); process.exit(1); }
