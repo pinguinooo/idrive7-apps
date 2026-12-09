@@ -26,13 +26,13 @@ const themes = require(path.join(KIT, 'themes.js'));
 const I = {
     CDS: 'de.bmw.infotainment.vehicle.CDS', V2: 'de.bmw.infotainment.vehicle.Vehicle2', FES: 'de.bmw.infotainment.drivingexcitement.FES',
     CCM: 'de.bmw.infotainment.checkcontrol.CheckControlMaster', KI2: 'de.bmw.infotainment.KombiInterface_2',
-    VI: 'de.bmw.infrastructure.VehicleInformation',
+    VI: 'de.bmw.infrastructure.VehicleInformation', VEH: 'de.bmw.infotainment.vehicle.Vehicle',
 };
 const wait = (ms) => new Promise((res) => setTimeout(res, ms));
 async function until(fn, ms, what) {
     const end = Date.now() + (ms || 3000);
     while (Date.now() < end) { if (fn()) return; await wait(5); }
-    throw new Error('timed out waiting for ' + what);
+    throw new Error('timed out waiting for ' + (typeof what === 'function' ? what() : what));
 }
 process.setMaxListeners(100);
 
@@ -52,13 +52,15 @@ let seq = 0;
  * opts: unavailable [ifaces] (the watch settles, the provider never answers), delay { iface: ms } (the watch settles
  * that late; -1 never), raw (settingsOf raw), noArt (the art pack fails to open), lingerMs (the fake's panel linger,
  * 300 ms here), own (the kit runs the screen: r.page(i) opens a tab, r.screen() is its text, r.press(key) presses a control),
- * cfg (config.js values replaced for this run, e.g. a short statsLogMs).
+ * cfg (config.js values replaced for this run, e.g. a short statsLogMs), frames (the fake keeps every asset's pixels:
+ * panelRNow(r); r.done() deletes them).
  */
 async function start(saved, opts) {
     const o = opts || {};
     const sock = path.join(os.tmpdir(), 'mt-main-' + process.pid + '-' + (++seq) + '.sock');
     const msgs = [], lines = [], subs = {};
-    const fake = createFake(sock, (m) => msgs.push(m), null, { lingerMs: o.lingerMs !== undefined ? o.lingerMs : 300 });
+    const framesDir = o.frames ? fs.mkdtempSync(path.join(os.tmpdir(), 'mt-main-frames-')) : null;
+    const fake = createFake(sock, (m) => msgs.push(m), framesDir, { lingerMs: o.lingerMs !== undefined ? o.lingerMs : 300 });
     let lastCv = null, tabFn = null;
     const settings = settingsOf(saved, o.raw);
     const log = { info: (m) => lines.push(m), warn: (m) => lines.push('WARN ' + m), error: (m) => lines.push('ERR ' + m) };
@@ -112,7 +114,7 @@ async function start(saved, opts) {
     let kmh = null;
     const timer = setInterval(() => { if (kmh !== null) feed(I.V2, 'statusCarSpeed2', { speedVehicleCentreOfGravity: Math.round(kmh / 0.015625) }); }, 50);
     const r = {
-        settings, lines, msgs, fake, dataDir, feed, sock,
+        settings, lines, msgs, fake, dataDir, feed, sock, framesDir,
         speed: (x) => { kmh = x; },
         mode: (raw) => feed(I.FES, 'statusFESVehicleDynamicSwitchHMI', { actualValueModeDrivingExperience: raw }),
         rpm: (x) => feed(I.CDS, 'statusEngineSpeed2', { actualValueRPMEngineCrankshaft: x * 4 }),
@@ -123,9 +125,34 @@ async function start(saved, opts) {
         page: async (i) => { tabFn(i); await wait(30); },
         screen: () => (lastCv && lastCv.drawn ? lastCv.drawn.join('\n') : ''),
         press: (key) => { const t = lastCv && lastCv.targets.filter((x) => x.key === key)[0]; if (!t) throw new Error('no control ' + key); t.run(); },
-        done: () => new Promise((res) => { clearInterval(timer); kmh = null; settings.set('coverOn', false); setTimeout(() => fake.close(res), 30); }),
+        done: () => new Promise((res) => {
+            clearInterval(timer); kmh = null; settings.set('coverOn', false);
+            const rmFrames = () => { if (framesDir) { fs.readdirSync(framesDir).forEach((f) => fs.unlinkSync(path.join(framesDir, f))); fs.rmdirSync(framesDir); } };
+            setTimeout(() => fake.close(() => { rmFrames(); res(); }), 30);
+        }),
     };
     return r;
+}
+/** The right panel as the renderer holds it now (start opts.frames): every frame of the asset bound to u_pR, in order;
+ * null before it. at(x, y) panel px -> { l: coverage, k: palette index }. */
+function panelRNow(r) {
+    const R = require(path.join(APP, 'geom.js')).RECTS.panelR, W2 = 2 * R.w;
+    const b = r.msgs.filter((m) => m.op === 'bind' && m.sampler === 'u_pR' && r.app(m.conn) === 'adam_mtrack').pop();
+    if (!b) return null;
+    const img = Buffer.alloc(W2 * R.h);
+    r.msgs.filter((m) => m.op === 'frame' && m.conn === b.conn && m.ref === b.asset).forEach((f) => {
+        const px = fs.readFileSync(path.join(r.framesDir, path.basename(f.file)));
+        if (!f.rects.length) { px.copy(img); return; }
+        let o = 0;
+        f.rects.forEach((q) => { for (let y = 0; y < q.h; y++) { px.copy(img, (q.y + y) * W2 + q.x, o, o + q.w); o += q.w; } });
+    });
+    return { at: (x, y) => ({ l: img[(y - R.y) * W2 + x - R.x], k: img[(y - R.y) * W2 + R.w + x - R.x] / 17 }) };
+}
+/** The right lower half's strip indicator (palette #d0d3db, on the row 2 px above the tick tops): its mean x, or null. */
+function indicatorX(r) {
+    const s = require(path.join(APP, 'geom.js')).slotRect(1, 'lower'), y = Math.round(s.y0 + s.h * 0.6) - 8, p = panelRNow(r), xs = [];
+    if (p) for (let x = s.x0; x < s.x1; x++) { const q = p.at(x, y); if (q.l > 127 && q.k === 13) xs.push(x); }
+    return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
 }
 /** The cover's own live layers (not another app's, not a test step's). */
 const mine = (r) => r.live().filter((m) => r.app(m.conn) === 'adam_mtrack');
@@ -165,6 +192,30 @@ async function dropsWithin(r, cause, ms, what) {
 }
 
 module.exports = [
+    ['0.1.8 boost unit (upstream #186): the Boost panel on a psi car reads raw 100 as 10.0 of 20 psi, the units signal before or after the boost (0.1.7\'s 14.5 psi until it comes); a bar car in Metric reads raw 200 as 2.0 bar; the raw values logged', async () => {
+        const s = require(path.join(APP, 'geom.js')).slotRect(1, 'lower'), a = s.x0 + 10, b = s.x0 + 224;      // widgets.js barWidget's strip
+        const at = (f) => a + (b - a) * f, near = (x, want) => x !== null && Math.abs(x - want) <= 2;
+        for (const first of ['units', 'boost']) {
+            const r = await shownApp({ rightLower: 'boost' }, { frames: true });
+            const units = () => r.feed(I.VEH, 'statusNewCurrentUnitsStatusExt', { unitOfMeasurementAirPressure: 3 });
+            const boost = () => r.feed(I.FES, 'statusSwitchDriveDynamicSport2', { displayBoostPressure: 100 });
+            if (first === 'units') { units(); boost(); } else {
+                boost();
+                await until(() => near(indicatorX(r), at(14.5038 / 20)), 3000, () => 'raw 100 read as 1.0 bar (14.5 psi) before the units (x ' + at(14.5038 / 20).toFixed(1) + ', now ' + indicatorX(r) + ')');
+                units();
+            }
+            await until(() => near(indicatorX(r), at(0.5)), 3000, () => first + ' first: the indicator at 10.0 psi (x ' + at(0.5) + ', now ' + indicatorX(r) + ')');
+            const want = 'boost: raw 100, car pressure ' + (first === 'units' ? 'PSI' : '?');
+            assert.ok(r.lines.indexOf(want) >= 0, want + ' not logged: ' + JSON.stringify(r.lines.filter((l) => /^boost/.test(l))));
+            await r.done();
+        }
+        const r = await shownApp({ rightLower: 'boost', units: 'metric' }, { frames: true });
+        r.feed(I.VEH, 'statusNewCurrentUnitsStatusExt', { unitOfMeasurementAirPressure: 1 });
+        r.feed(I.FES, 'statusSwitchDriveDynamicSport2', { displayBoostPressure: 200 });
+        await until(() => near(indicatorX(r), b), 3000, () => 'a bar car: 2.0 of 2.0 bar (x ' + b + ', now ' + indicatorX(r) + ')');
+        assert.ok(r.lines.indexOf('boost: raw 200, car pressure BAR') >= 0, 'not logged: ' + JSON.stringify(r.lines.filter((l) => /^boost/.test(l))));
+        await r.done();
+    }],
     ['default install: never connects to cluster-render, no layer, coverOn false', async () => {
         const r = await start({});
         r.speed(0); r.mode(2); r.feed(I.CCM, 'basicList', []);

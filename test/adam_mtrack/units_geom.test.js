@@ -12,6 +12,17 @@ const T = cfg.tach;
 const near = (a, b, e, m) => assert.ok(Math.abs(a - b) <= (e || 0.05), (m || '') + ' ' + a + ' vs ' + b);
 
 module.exports = [
+    ['0.1.8 FES boost (upstream #186): raw 200 is 20.0 psi on a car set to PSI, 2.0 bar on a bar car; no unit or kPa as 0.1.7 read it; no value null', () => {
+        const us = U.resolve('us'), m = U.resolve('metric'), b = 200 * cfg.scaling.boost.factor;      // main.js sc('boost', 200)
+        assert.strictEqual(U.P(U.fesBoostBar(b, 'PSI'), us).toFixed(1), '20.0');
+        near(U.fesBoostBar(b, 'PSI'), 20 / 14.5038, 1e-9);
+        assert.strictEqual(U.P(U.fesBoostBar(b, 'BAR'), m), 2.0);
+        assert.strictEqual(U.fesBoostBar(b, null), 2.0, 'no units signal yet: 0.1.7\'s reading');
+        assert.strictEqual(U.fesBoostBar(b, 'KPA'), 2.0);
+        assert.strictEqual(U.fesBoostBar(undefined, 'PSI'), null);
+        assert.strictEqual(U.fesBoostBar(NaN, 'PSI'), null);
+        assert.strictEqual(U.fesBoostBar(null, 'BAR'), null);
+    }],
     ['conversions with known values', () => {
         const us = U.resolve('us'), m = U.resolve('metric');
         near(U.SPD(100, us), 62.14, 0.01, 'mph'); near(U.SPD(100, m), 100);
