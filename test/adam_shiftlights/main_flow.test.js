@@ -586,7 +586,7 @@ module.exports = [
             r.ui.tab(5);
             await until(() => r.ui.frame.texts.indexOf('Target hud idle, layer slats waiting; the renderer has not asked for the slot (Dcsm2 up). Self-heal gave up after 2: try Reset HUD drawing') >= 0,
                 3000, 'the Check tab detail names Dcsm2');
-            assert.ok(r.ui.frame.texts.indexOf('no strikes') >= 0, r.ui.frame.texts.join(' | '));
+            assert.ok(r.ui.frame.texts.indexOf('no strikes (cluster-render 0.5.12 and later have no guard)') >= 0, r.ui.frame.texts.join(' | '));
             const n0 = r.msgs.length;
             await new Promise((res) => r.fake.restart(res));
             await until(() => r.lines.some((l) => l === 'hud check: renderer restarted: self-heal re-armed'), 6000, 're-armed');

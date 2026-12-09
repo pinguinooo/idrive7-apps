@@ -132,7 +132,7 @@ module.exports = [
     ['app.json style settings match config.js: defaults, option ids, size and brightness steps, ASCII labels', () => {
         const spec = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'apps', 'adam_shiftlights', 'app.json'), 'utf8'));
         const item = (k) => spec.settings.filter((s) => s.key === k)[0];
-        assert.strictEqual(spec.version, '0.4.5');
+        assert.strictEqual(spec.version, '0.4.6');
         assert.strictEqual(spec.mguAppStartType, 'autostart');
         // in page order (Home, HUD, Cluster, Behavior, About): the HMI's settings list reads the same way
         assert.deepStrictEqual(spec.settings.map((s) => s.key),

@@ -22,6 +22,9 @@ const HC = require('./hudcheck');
 
 const PAGES = ['Home', 'HUD', 'Cluster', 'Behavior', 'About', 'Check'];
 const IDS = ['home', 'hud', 'cluster', 'behavior', 'about', 'check'];
+// no guard line: zero strikes on cluster-render 0.4.0-0.5.11 (a line only once a mapping has one), or 0.5.12 and later,
+// which have no guard (upstream 0534f04, released in 0.5.12)
+const NO_GUARD = 'no strikes (cluster-render 0.5.12 and later have no guard)';
 const MODE_NAME = { comfort: 'Comfort', sport: 'Sport', sportplus: 'Sport+' };
 const SHORT = {
     bothMode: { hud: 'HUD', cluster: 'Cluster', map: 'Both' },
@@ -247,7 +250,8 @@ const RENDER_WORDS = { rendered: 'rendered', unsubscribed: 'renderer not subscri
  * The Check tab (0.4.4): the verdict for the shown display and the proof under it, every time absolute (HH:MM:SS) so the
  * page changes only when the renderer says something new. Buttons: Reset HUD drawing (dimmed with nothing shown, within
  * the cooldown after the last rebuild, or while the renderer's guard has the target off) and Refresh (asks the renderer's
- * status now). 0.4.5: the Renderer guard and Display link rows (crstatus.js guard and dcsm).
+ * status now). 0.4.5: the Renderer guard and Display link rows (crstatus.js guard and dcsm). 0.4.6: no guard line also names
+ * cluster-render 0.5.12 and later, which have no guard.
  */
 function check(m) {
     const ds = L.readDisplays(m.get), which = ds.display === 'cluster' ? 'cluster' : 'hud', v = verdictOf(m, which);
@@ -260,7 +264,7 @@ function check(m) {
     const lastAt = mine.reduce((a, l) => Math.max(a, l.lastSentAt || 0), 0);
     const g = st && st.guard ? st.guard[name] : null, dc = st ? st.dcsm : null;
     // the HUD's strike limit is 2 (cluster-render holds.cpp hud_rules); other targets' limits are not shown
-    const guardRow = !st ? '-' : !g ? 'no strikes' : g.disabled ? (name === 'hud' ? 'HUD' : name) + ' off after ' + g.strikes + ' strikes: Store > Cluster renderer > Update, or guard-reset'
+    const guardRow = !st ? '-' : !g ? NO_GUARD : g.disabled ? (name === 'hud' ? 'HUD' : name) + ' off after ' + g.strikes + ' strikes: Store > Cluster renderer > Update, or guard-reset'
         : g.strikes + ' strike' + (g.strikes === 1 ? '' : 's') + (name === 'hud' ? ' of 2' : '') + ' (a display restart soon after showing it)';
     // absolute times like every row (no relative ones: the page changes only when the renderer says something new); up
     // since about the Read-back time on every Refresh = Dcsm2 keeps coming up again (the renderer never settles)

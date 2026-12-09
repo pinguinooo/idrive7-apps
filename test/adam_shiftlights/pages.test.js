@@ -241,7 +241,7 @@ module.exports = [
         assert.strictEqual(row(one, 'Renderer guard'), '1 strike of 2 (a display restart soon after showing it)');
         assert.deepStrictEqual(P.controlsOf(one).map((c) => c.key), ['check:reset', 'check:refresh']);
         const none = P.view(5, m(''));
-        assert.deepStrictEqual([row(none, 'Renderer guard'), row(none, 'Display link')], ['no strikes', '-']);
+        assert.deepStrictEqual([row(none, 'Renderer guard'), row(none, 'Display link')], ['no strikes (cluster-render 0.5.12 and later have no guard)', '-']);
         const down = P.view(5, m('\ndcsm: Dcsm2 not available for 9 s; subscription: x'));
         assert.strictEqual(row(down, 'Display link'), 'Dcsm2 down since ' + clock(T0 + 5000 - 9000));
         const yet = P.view(5, m('\ndcsm: Dcsm2 not available yet; subscription: no answer yet\ndcsm: since start: none; no slot table since Dcsm2 came up'));
