@@ -1,8 +1,8 @@
 # iDrive 7 apps
 
 BMW iDrive 7 (MGU) apps as a source for the [mgu-store](https://github.com/robertnisipeanu/mgu-store). One
-repo, many apps: each app is a folder under `apps/`, and the Store lists every one of them. Adding an app
-needs no change to `mgu-repo.json`.
+repo, many apps: each app is a folder under `apps/` with its own entry in `mgu-repo.json`, so an update to one
+app shows on the car as an update to that app only.
 
 ## Apps
 
@@ -41,8 +41,8 @@ Updates follow the `main` branch.
 
 ## Adding an app
 
-Copy `apps/_template` to `apps/<new_id>`, edit `app.json`, replace the icon, write the app. The Store, the
-syntax check and the tests find it by listing `apps/`. Steps, rules and testing:
+Copy `apps/_template` to `apps/<new_id>`, edit `app.json`, replace the icon, write the app, and give it its own
+entry in `mgu-repo.json`. The syntax check and the tests find it by listing `apps/`. Steps, rules and testing:
 [docs/ADDING-AN-APP.md](docs/ADDING-AN-APP.md).
 
 ## Layout
@@ -50,13 +50,14 @@ syntax check and the tests find it by listing `apps/`. Steps, rules and testing:
 | Path | What |
 |---|---|
 | `apps/<id>/` | one app: `app.json`, `main.js`, `icon.png`, its modules and its README. `apps/_template` is the skeleton the Store ignores |
-| `apps/ridetube_plus/` | RideTube Plus: `src/` is the fork's whole tree, built by its own kit; a `components` entry in `mgu-repo.json`, not the `apps/*` pattern (its README, "How this folder works") |
+| `apps/ridetube_plus/` | RideTube Plus: `src/` is the fork's whole tree, built by its own kit (its README, "How this folder works") |
 | `native/` | Store tools installed with an app: RideTube Plus's service `jap-ridetube-d` and Node.js 22 `jap-node22`, and Car Logs' helper `adam-carlogs-d`, each a folder with its `component.json` and the files it installs (no build step); `tools/ridetube-plus-sync.js` keeps the service in step with the fork's tree |
-| `test/` | `run.js` (the runner), `apps.test.js` (checks every app folder), `test/<id>/` (one app's own tests) |
+| `test/` | `run.js` (the runner), `apps.test.js` (checks every app folder), `store_content.test.js` (a change to one app updates only that app on the car), `test/<id>/` (one app's own tests) |
 | `tools/check.sh` | the self-check: Node 8 syntax of the kit and every app, then all tests |
+| `tools/store-content.js` | which apps the car will show as updated between two commits: `node tools/store-content.js origin/main HEAD` before a push |
 | `tools/car-logs.sh` | read-only evidence from the car (cluster-render's status and log, the apps' logs and settings) into a folder and a .tar.gz; changes nothing on the car |
 | `kit/` | the build kit from upstream idrive7-apps, with one added line in `kit/tools/build.py` (an app.json `"mguAppStartType"` goes to the package's `package.json`) |
-| `mgu-repo.json` | what the Store reads: `apps/*` is discovered, `exclude` lists folders it skips, `requires` the tools every app needs, `build.shared` the files besides its folder an app's build reads (so an install downloads only those); `components` lists an app that needs its own entry, and the tools in `native/` |
+| `mgu-repo.json` | what the Store reads: one `components` entry per app (its folder, `requires` the tools it needs, `build.shared` the files besides its folder its build reads, so an install downloads only those) and per tool in `native/`. On the car an app with an unchanged version still shows an update when its folder, its entry or those shared files change, so each app has its own entry (no `apps/*` pattern, whose one entry is every app's) and shares only the kit files its build reads |
 | `docs/` | how to add an app |
 
 ## For developers

@@ -1,7 +1,7 @@
 # Adding an app
 
-The Store lists every folder under `apps/` that holds an `app.json`. Adding one needs no change to
-`mgu-repo.json`, the check script or the test runner.
+An app is a folder under `apps/` with its own entry in `mgu-repo.json`. The check script and the test runner
+find it by listing `apps/`; the Store lists it from its entry.
 
 ## Steps
 
@@ -11,9 +11,12 @@ The Store lists every folder under `apps/` that holds an `app.json`. Adding one 
 3. Replace `apps/<new_id>/icon.png` (the template's is a placeholder, a copy of the Shift Lights icon).
 4. Write `main.js` (and any modules next to it). Delete `README.md` from the copy or replace it with the app's own
    (what it does, settings, safety, status).
-5. Optional: unit tests in `test/<new_id>/*.test.js` (the runner finds them).
-6. Run `NODE=/path/to/node8 tools/check.sh`. Fix everything it reports.
-7. Test it in the emulator (below), commit, push `main`. The Store picks up the new commit.
+5. Add its entry to `components` in `mgu-repo.json`: a copy of another kit app's entry (`adam_shiftlights`) with
+   its own `id` and `path` ("Which tools an app needs" below).
+6. Optional: unit tests in `test/<new_id>/*.test.js` (the runner finds them).
+7. Run `NODE=/path/to/node8 tools/check.sh`. Fix everything it reports.
+8. Test it in the emulator (below), commit, run `node tools/store-content.js origin/main HEAD` (only the new app
+   should be listed, "One app per update" below), push `main`. The Store picks up the new commit.
 
 ## Ids and versions
 
@@ -21,11 +24,13 @@ The Store lists every folder under `apps/` that holds an `app.json`. Adding one 
   `adam_` so it cannot collide with a BMW app id (`store`, `x_call`) or another source's app. `apps.test.js`
   fails when `id` differs from the folder name, or two apps share an id or `loggingId`.
 - `version` is `x.y.z` (semver). Bump it on every change you want cars to update to. With the same version a
-  new commit still shows as a new revision (its short sha), so the bump is for people reading it.
+  commit that changes what the app is made of still shows as an update (a new revision, its short sha), so the
+  bump is for people reading it.
 - `loggingId` is a 4-character log tag, unique per app (BMW uses `OA1x`, upstream `OA93` to `OAA2`; the template
   uses `OAT0`, Shift Lights `OAD1`).
-- A folder starting with `_` is never an app (an id cannot start with `_`). The Store skips `_template` because
-  `mgu-repo.json` lists it in `exclude`; to park another work-in-progress folder, add its name to that list.
+- A folder starting with `_` is never an app (an id cannot start with `_`), and `_template` has no entry, so the
+  Store never lists it. Park a work-in-progress folder under a name starting with `_` too: the tests ask for an
+  entry for every other folder in `apps/`.
 
 ## Icon
 
@@ -60,15 +65,16 @@ three MainApp deaths within about 33 seconds make it delete every app and its da
 
 ## Which tools an app needs
 
-`mgu-repo.json` `apps.requires` applies to every app: the GPU renderer and the controller gate. A pattern-level
-`requires` replaces an app's own `requires` in `app.json`, so it cannot be used to add one tool for one app. If one
-app needs different tools, add its folder to `exclude` and give it its own entry in a `components` list in
-`mgu-repo.json` (`id`, `kind: "app"`, `path`, `manifest`, `icon`, `mguHmi`, `requires`, and the same `build` as the
-pattern). Checked with the Store's own repo reader.
+Each app's entry in `mgu-repo.json` names its tools in `requires`: every kit app needs the GPU renderer and the
+controller gate (`idrive7-renderd`, `mgu-inputgate`), and an app adds its own beside them (Car Logs' helper). The
+entry's `requires` replaces any `requires` in `app.json`. An entry is `id`, `kind: "app"`, `path`, `manifest`,
+`icon`, `mguHmi`, `requires` and the kit's `build`; `test/store_content.test.js` checks the layout with the Store's
+own rules.
 
-The pattern's `build.shared` is `["kit"]`: an install downloads the app's folder, the kit and the build script, not
-the whole repo. An app whose build reads anything else in the repo needs it added there (else the Store's first
-build fails and it builds again from the whole repo).
+The kit build's `shared` is `["kit/runtime", "kit/platform", "kit/tools"]`: an install downloads the app's folder,
+those and the build script, not the whole repo. An app whose build reads anything else in the repo needs it added
+there (else the Store's first build fails and it builds again from the whole repo); the test builds each kit app
+from exactly those files.
 
 A tool that no other source has can be listed here too: a folder `native/<tool id>` holding its `component.json`
 and every file it installs, prebuilt (a repo-tree tool has no build step), and a `components` entry
@@ -76,11 +82,27 @@ and every file it installs, prebuilt (a repo-tree tool has no build step), and a
 first. RideTube Plus brings its service and Node.js 22 this way (`native/`, `apps/ridetube_plus/README.md`). Car Logs brings its socket-activated
 helper `adam-carlogs-d` this way (`native/adam-carlogs-d/README.md`).
 
+## One app per update
+
+The car's Store shows an installed app as updated when its version goes up, and also, at the same version, when
+anything it is made of changes: its folder, its own entry in `mgu-repo.json`, and the shared paths and build script
+its build names (mgu-updater, the content of a repo-tree component). So with one entry per app:
+
+- a change in `apps/<id>/` or to that app's entry shows that app only; a new app's entry shows nothing else;
+- the kit's icons and notices, `docs/`, `test/` and `tools/` show nothing;
+- a change to `kit/runtime`, `kit/platform` or `kit/tools` shows every kit app (M Track, Shift Lights, Engine
+  Vitals, Car Logs): that code is built into each of them, so each one does change.
+
+Before a push, `node tools/store-content.js origin/main HEAD` prints what the car will show (exit 1 when an app
+with an unchanged version is listed). One exception the layout cannot help: an app installed by a Store older than
+0.8.33 has no content on record; the Store fills it in only while `mgu-repo.json` is still the file it was installed
+at, and after that the app shows an update at every new commit until it is installed once more.
+
 ## An app that keeps another source's id
 
 When two sources list one id, the Store builds a repo-tree app whose folder is named for its id under another id
-(`<id>2`) so both install. An app that must keep the other source's id lives in a folder named otherwise, listed
-in `exclude`, with its own `components` entry: the Store then lists it as `<id>@<source>`, refused while the
+(`<id>2`) so both install. An app that must keep the other source's id lives in a folder named otherwise, with
+its own `components` entry: the Store then lists it as `<id>@<source>`, refused while the
 other source's app is installed and installed under the id itself once that app is removed. RideTube Plus does
 this (`apps/ridetube_plus`, id `jap_ridetube`, the only id RideTube's service answers); `test/ridetube_plus` keeps
 it so.

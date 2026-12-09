@@ -1,7 +1,7 @@
 'use strict';
-/* mgu-repo.json: Car Logs is its own components entry (the apps pattern cannot add one tool to one app), requiring its
- * helper at the helper's own version beside what every app needs, built as the pattern builds every app; the helper is
- * a repo-tree tool (no build step, outside apps/); RideTube Plus's entries stay as they were. */
+/* mgu-repo.json: Car Logs is its own components entry, requiring its helper at the helper's own version beside what
+ * every kit app needs, built as every kit app is built; the helper is a repo-tree tool (no build step, outside apps/);
+ * RideTube Plus's entries stay as they were. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -11,13 +11,12 @@ const repo = () => JSON.parse(fs.readFileSync(path.join(R, 'mgu-repo.json'), 'ut
 const byId = (id) => repo().components.filter((c) => c.id === id);
 
 module.exports = [
-    ['the app entry: its own folder, the helper at its version, renderd and inputgate as every app, the pattern\'s build; out of the pattern', () => {
-        const r = repo(), a = byId('adam_carlogs'), helper = JSON.parse(fs.readFileSync(path.join(R, 'native', 'adam-carlogs-d', 'component.json'), 'utf8'));
+    ['the app entry: its own folder, the helper at its version, renderd and inputgate as every kit app, the kit apps\' build', () => {
+        const a = byId('adam_carlogs'), kitApp = byId('adam_mtrack')[0], helper = JSON.parse(fs.readFileSync(path.join(R, 'native', 'adam-carlogs-d', 'component.json'), 'utf8'));
         assert.strictEqual(a.length, 1);
         assert.deepStrictEqual([a[0].kind, a[0].path, a[0].manifest, a[0].icon, a[0].mguHmi], ['app', 'apps/adam_carlogs', 'app.json', 'icon.png', ['ID7']]);
-        assert.deepStrictEqual(a[0].requires, Object.assign({ 'adam-carlogs-d': helper.version }, r.apps.requires));
-        assert.deepStrictEqual(a[0].build, r.apps.build);
-        assert.ok(r.apps.exclude.indexOf('adam_carlogs') >= 0, 'in apps.exclude (else the pattern lists it a second time, without its helper)');
+        assert.deepStrictEqual(a[0].requires, Object.assign({ 'adam-carlogs-d': helper.version }, kitApp.requires));
+        assert.deepStrictEqual(a[0].build, kitApp.build);
         assert.ok(Object.keys(a[0].requires).every((k) => k.indexOf('ridetube') < 0), 'no RideTube requirement');
     }],
     ['the helper entry: a repo-tree tool outside apps/, no build; LICENSE and NOTICE in both folders, the licence installed', () => {

@@ -115,8 +115,8 @@ module.exports = [
         const shared = app.build.shared;
         ok(Array.isArray(shared) && shared.length > 0 && shared.every((p) => (p + '/').indexOf(app.path + '/') === 0),
             'the app\'s build.shared must name only paths in ' + app.path + ', so the Store downloads that folder, not the whole repo');
-        ok(JSON.stringify(repo.apps.build.shared) === '["kit"]',
-            'the apps pattern\'s build.shared must be ["kit"], so an app downloads its folder and the kit, not the whole repo');
+        repo.components.filter((c) => c.kind === 'app' && c.build).forEach((c) => ok(Array.isArray(c.build.shared) && c.build.shared.length > 0,
+            c.id + '\'s build.shared must name what its build reads, so an install downloads that, not the whole repo'));
     }],
     ['each requirement is the version this repo ships', () => {
         const svc = manifest('jap-ridetube-d'), node = manifest('jap-node22');

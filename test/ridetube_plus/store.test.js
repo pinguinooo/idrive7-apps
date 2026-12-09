@@ -24,7 +24,7 @@ module.exports = [
         // a folder named for its id is built as <id>2 beside RideTube's own app, and jap-ridetube-d answers only jap_ridetube
         ok(entry.path.split('/').pop() !== ID, 'the folder must not be named ' + ID);
         ok(entry.path === DIR, 'path must be ' + DIR);
-        ok(repo.apps.exclude.indexOf('ridetube_plus') >= 0, 'the apps pattern must exclude ridetube_plus');
+        ok(!repo.apps || (repo.apps.exclude || []).indexOf('ridetube_plus') >= 0, 'an apps pattern must exclude ridetube_plus');
     }],
     ['the manifest is the app the build makes', () => {
         const store = json(DIR + '/' + entry.manifest), a = app();

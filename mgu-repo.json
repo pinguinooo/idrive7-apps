@@ -1,20 +1,5 @@
 {
   "schema": 1,
-  "apps": {
-    "path": "apps/*",
-    "manifest": "app.json",
-    "exclude": ["_template", "ridetube_plus", "adam_carlogs"],
-    "icon": "icon.png",
-    "mguHmi": ["ID7"],
-    "requires": { "idrive7-renderd": "2.1.7", "mgu-inputgate": "1.0.0" },
-    "build": {
-      "python": "kit/tools/build.py",
-      "args": ["{id}"],
-      "sdk": "oap-sdk",
-      "output": "dist/{id}@{version}.tgz",
-      "shared": ["kit"]
-    }
-  },
   "components": [
     {
       "id": "jap_ridetube",
@@ -47,9 +32,57 @@
         "args": ["{id}"],
         "sdk": "oap-sdk",
         "output": "dist/{id}@{version}.tgz",
-        "shared": ["kit"]
+        "shared": ["kit/runtime", "kit/platform", "kit/tools"]
       }
     },
-    { "id": "adam-carlogs-d", "kind": "tool", "path": "native/adam-carlogs-d" }
+    { "id": "adam-carlogs-d", "kind": "tool", "path": "native/adam-carlogs-d" },
+    {
+      "id": "adam_mtrack",
+      "kind": "app",
+      "path": "apps/adam_mtrack",
+      "manifest": "app.json",
+      "icon": "icon.png",
+      "mguHmi": ["ID7"],
+      "requires": { "idrive7-renderd": "2.1.7", "mgu-inputgate": "1.0.0" },
+      "build": {
+        "python": "kit/tools/build.py",
+        "args": ["{id}"],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz",
+        "shared": ["kit/runtime", "kit/platform", "kit/tools"]
+      }
+    },
+    {
+      "id": "adam_shiftlights",
+      "kind": "app",
+      "path": "apps/adam_shiftlights",
+      "manifest": "app.json",
+      "icon": "icon.png",
+      "mguHmi": ["ID7"],
+      "requires": { "idrive7-renderd": "2.1.7", "mgu-inputgate": "1.0.0" },
+      "build": {
+        "python": "kit/tools/build.py",
+        "args": ["{id}"],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz",
+        "shared": ["kit/runtime", "kit/platform", "kit/tools"]
+      }
+    },
+    {
+      "id": "adam_vitals",
+      "kind": "app",
+      "path": "apps/adam_vitals",
+      "manifest": "app.json",
+      "icon": "icon.png",
+      "mguHmi": ["ID7"],
+      "requires": { "idrive7-renderd": "2.1.7", "mgu-inputgate": "1.0.0" },
+      "build": {
+        "python": "kit/tools/build.py",
+        "args": ["{id}"],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz",
+        "shared": ["kit/runtime", "kit/platform", "kit/tools"]
+      }
+    }
   ]
 }
