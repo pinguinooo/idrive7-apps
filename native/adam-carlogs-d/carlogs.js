@@ -42,6 +42,9 @@
  * Firewall: remote.js's rule code under this share's own tag (TAG), so the phone remote and this never touch each
  *   other's rule: tagged rules are removed at every on, off, start and exit; the rule only while the server holds the
  *   port on the hotspot address.
+ * Modified 2026-12-09 by Adam for Car Logs 0.2.0 (GPL-3.0 section 5a): fileList, sections and collect (evidence.js's
+ *   files, sections, scrub and scrubJson; pidof cluster-render-idrive7; var-opt-ro.service whole; this header) differ from
+ *   RideTube Plus's copy; the daemon, the server and the shared functions are unchanged (test/adam_carlogs/sync.test.js).
  */
 const fs = require('fs');
 const os = require('os');
@@ -293,6 +296,7 @@ Share.prototype.spawn = function (r) {
 };
 
 /* ---- the collector (child, root) ---------------------------------------------------------------------------- */
+const evidence = require('./evidence.js');   // Car Logs 0.2.0's additions
 
 // car-logs.sh's list: cluster-render (its status, log, guard, settings, version through `current`), mgu-deploy; the
 // apps' logs and settings from their own folders; the Store's logs, never its settings
@@ -373,8 +377,9 @@ function regOk(root, file, trust) {
     return true;
 }
 
-// [{p: unit path, f: the file here, own}] in car-logs.sh's order, and why some were left out
-function fileList(root, trust, skipped) {
+// [{p: unit path, f: the file here, own, max, whole, json}]: the shutdown records, car-logs.sh's list in its order, then
+// the rest of evidence.js's (each path once), and why some were left out
+function fileList(root, trust, skipped, c) {
     const out = FILES.map((p) => ({ p, f: root + p }));
     const uids = {};
     APPS.forEach((id) => {
@@ -398,7 +403,9 @@ function fileList(root, trust, skipped) {
             .forEach((n) => out.push({ p: d + '/' + n, f: root + d + '/' + n, own }));
         if (id !== STORE) out.push({ p: d + '/settings.json', f: root + d + '/settings.json', own });   // never the Store's settings
     });
-    return out;
+    const ev = evidence.files(root, trust, skipped, { readPlain, realDirs, regOk, list, REG, OAP, STORE, APPS, NAME_RE,
+        otherMax: (c || {}).otherMax, settingsMax: (c || {}).settingsMax }), seen = {};
+    return ev.first.concat(out, ev.after).filter((x) => !seen[x.p] && (seen[x.p] = true));
 }
 
 // one command, no shell: its lines (stdout and stderr) through grep / grepNot, then head or tail, at most OUT_MAX
@@ -510,11 +517,12 @@ function sections(c, root, env, ms, kids) {
         }],
         ['head-unit sleep: cluster-render starts and stops (start: with no stopped line before it = ended by a signal or by power)',
             () => [L + '/cluster-render.log.1', L + '/cluster-render.log'].map((f) => grepFile(f, / I (start: |stopped$)/, 40)).join('')]);
+    s.push.apply(s, evidence.sections(c, root, env, ms, kids, { run, readPlain, realDirs, list, REG, OAP, NAME_RE }));
     if (unit) {
         const UNIT_RE = /var-opt|ro-force|nsm|nodestate|lifecycle|suspend|sleep|shutdown|poweroff/i;
         const SYSTEMD_RE = /^systemd-|^(sleep|suspend|hibernate|hybrid-sleep|suspend-then-hibernate|shutdown|poweroff)\.target$/;
         s.push(['head-unit sleep: /var/opt', () => readText(root + '/proc/mounts').split('\n').filter((l) => l.indexOf(' /var/opt ') >= 0).map((l) => l + '\n').join('')],
-            ['head-unit sleep: renderer processes', () => run(env, 'pidof', ['cluster-render', 'mgu-renderd', 'mgu-render'], null, ms, kids).then((t) => t || 'none running\n')],
+            ['head-unit sleep: renderer processes', () => run(env, 'pidof', ['cluster-render', 'cluster-render-idrive7', 'mgu-renderd', 'mgu-render'], null, ms, kids).then((t) => t || 'none running\n')],
             ['head-unit sleep: kernel power lines since this boot', sh('dmesg', [], { grep: /PM: |suspend|resum|freez|thaw|restarting tasks|s2idle/i, tail: 200 })],
             ['head-unit sleep: journal boots', sh('journalctl', ['--list-boots', '--no-pager'], { tail: 20 })],
             ['head-unit sleep: lifecycle lines in this boot\'s journal', sh('journalctl', ['-b', '--no-pager', '-o', 'short-iso'],
@@ -522,7 +530,7 @@ function sections(c, root, env, ms, kids) {
             ['head-unit sleep: failed units', sh('systemctl', ['--failed', '--no-pager'], { head: 40 })],
             ['head-unit sleep: lifecycle unit files (systemctl cat)', () => run(env, 'systemctl', ['list-unit-files', '--no-pager', '--no-legend'], null, ms, kids).then((t) => {
                 const units = t.split('\n').map((l) => l.split(/\s+/)[0]).filter((u) => /^[\w@.:-]+$/.test(u) && UNIT_RE.test(u) && !SYSTEMD_RE.test(u));
-                return units.reduce((p, u) => p.then((acc) => run(env, 'systemctl', ['cat', u], { head: 40 }, ms, kids).then((x) => acc + x)), Promise.resolve(''));
+                return units.reduce((p, u) => p.then((acc) => run(env, 'systemctl', ['cat', u], { head: u === 'var-opt-ro.service' ? 400 : 40 }, ms, kids).then((x) => acc + x)), Promise.resolve(''));
             })]);
     }
     return s;
@@ -611,30 +619,31 @@ async function collect(c) {
     const root = c.root || '', trust = typeof c.trustUid === 'number' ? c.trustUid : 12201;
     const fileMax = c.fileMax > 0 ? c.fileMax : FILE_MAX, totalMax = c.totalMax > 0 ? c.totalMax : TOTAL_MAX;   // (tests: smaller)
     const redactLog = require('./ytd.js').redactLog;
-    const red = (t) => redact(t, (s) => redactLog(s, c.known || {}, c.salt || '', c.cacheDir || null));
+    const red = (t) => evidence.scrub(redact(evidence.cutRuns(t), (s) => redactLog(s, c.known || {}, c.salt || '', c.cacheDir || null)));
     const base = path.basename(c.out).replace(/\.tar\.gz$/, '');
     const entries = [], files = [], skipped = [];
     let total = 0;
     // capped: a collected file (they share totalMax); files.txt and commands.txt always go in
-    const add = (rel, text, mtime, capped) => {
-        const buf = Buffer.from(red(text), 'utf8'), head = tarHeader(base + '/' + rel, buf.length, mtime || Date.now());
+    const add = (rel, text, mtime, capped, json) => {
+        const buf = Buffer.from(red(json ? evidence.scrubJson(text) : text), 'utf8'), head = tarHeader(base + '/' + rel, buf.length, mtime || Date.now());
         if (!head) return 'its name is too long';
         if (capped && total + buf.length > totalMax) return 'the archive is full (' + totalMax + ' bytes of files)';
         if (capped) total += buf.length;
         entries.push({ head, buf });
         return null;
     };
-    fileList(root, trust, skipped).forEach((x) => {
-        const r = readPlain(x.f, fileMax, x.own);
+    fileList(root, trust, skipped, c).forEach((x) => {
+        const max = x.max || fileMax, r = readPlain(x.f, max, x.own);
         if (r.missing) return;   // (as car-logs.sh: only the files that are there)
         if (r.error) { skipped.push(x.p + ': ' + r.error); return; }
-        const why = add('files' + x.p, r.buf.toString('utf8'), r.mtime.getTime(), true);
+        if (x.whole && r.cut) { skipped.push(x.p + ': larger than ' + max + ' bytes'); return; }
+        const why = add('files' + x.p, r.buf.toString('utf8'), r.mtime.getTime(), true, x.json);
         if (why) { skipped.push(x.p + ': ' + why); return; }
-        files.push(x.p + (r.cut ? ' (its newest ' + fileMax + ' of ' + r.size + ' bytes)' : ''));
+        files.push(x.p + (r.cut ? ' (its newest ' + max + ' of ' + r.size + ' bytes)' : ''));
     });
     let cmds = await commands(c, root);
     if (cmds.length > CMDS_MAX) cmds = cmds.slice(0, CMDS_MAX) + '\n(cut at ' + (CMDS_MAX >> 20) + ' MiB)\n';
-    const head = '===== collection\njap-ridetube-d collect_logs (Collect logs for Claude), read-only; ' + files.length + ' files' +
+    const head = '===== collection\nadam-carlogs-d 0.2.0 collect (Car Logs), read-only; ' + files.length + ' files' +
         (skipped.length ? ', left out:\n' + skipped.map((s) => '  ' + s + '\n').join('') : '\n');
     add('files.txt', files.map((f) => f + '\n').join(''));
     add('commands.txt', head + cmds);
@@ -789,7 +798,7 @@ function serveMain() {
     process.stdin.on('end', () => process.exit(0));
 }
 
-module.exports = { Share, collect, redact, readPlain, tarHeader, TAG, FILE_PATH, FILE_MAX, TOTAL_MAX, PAGE, CSP };
+module.exports = { Share, collect, redact, readPlain, tarHeader, TAG, FILE_PATH, FILE_MAX, TOTAL_MAX, PAGE, CSP, fileList };
 
 if (require.main === module && process.argv[2] === 'collect') collectMain();
 else if (require.main === module && process.argv[2] === 'serve') serveMain();

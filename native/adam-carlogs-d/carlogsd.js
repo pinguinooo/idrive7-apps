@@ -11,7 +11,7 @@
  * argv[2] by %i) must be the uid MainApp's registry gives adam_carlogs (apps/adam_carlogs.json userId, the registry
  * trusted as RideTube's regOk). Anyone else gets one error line, and nothing else happens: no firewall call, no file.
  *
- * The work is RideTube Plus's carlogs.js Share (a byte-identical copy): collect read-only into one .tar.gz on /run,
+ * The work is RideTube Plus's carlogs.js Share (its collector modified for 0.2.0, the rest identical): collect read-only into one .tar.gz on /run,
  * serve it once to the phone on the car's hotspot (one-shot token, one firewall rule while served, 10 minutes at
  * most), under this helper's own folder, port and rule tag.
  * Protocol: JSON lines of at most 4096 bytes. App: {"cmd":"collect"|"off"|"state"}. Helper: Share's events

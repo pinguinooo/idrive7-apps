@@ -53,12 +53,18 @@ The HTTP server runs as that same app uid (no groups), and the file is handed to
 The Store packs a tool only from files inside its own folder, so the code shared with RideTube Plus's service is
 copied, byte for byte:
 
-- `carlogs.js`, `remote.js`, `LICENSE`: copies of `native/jap-ridetube-d/` (service 0.5.81).
+- `remote.js`, `LICENSE`: copies of `native/jap-ridetube-d/` (service 0.5.81).
+- `carlogs.js`: a modified copy (Car Logs 0.2.0, Adam, 2026-12-09). The requires and consts, the daemon (`Share`), the
+  server and the safeguard functions (`redact`, `readPlain`, `opened`, `realDirs`, `regOk`, `run`, `grepFile`,
+  `openOnVarOpt`, `commands`, `tarHeader`, `writeTarGz`, `collectMain`) are RideTube's, byte for byte; the header, the
+  file list, `sections`, `collect` and the exports differ by design, and `evidence.js` (new, by Adam) holds 0.2.0's
+  additions: the shutdown records, journals, every app and tool, the installed, reset-reason, mounts and wakeup
+  sections, and the extra redaction.
 - `ytd.js`: only RideTube's `redactLog` (with its `ID_RE` and `crypto` lines), because carlogs.js requires `./ytd.js`.
 - `carlogsd.js` copies `regOk` (carlogs.js) and `mainappRanges` with its consts (ytd.js).
 
-`test/adam_carlogs/sync.test.js` fails when any of them drifts. To refresh: `cp native/jap-ridetube-d/carlogs.js
-native/adam-carlogs-d/` (and so on, as the failing test says), run the tests, and bump this tool's version in
+`test/adam_carlogs/sync.test.js` fails when any shared part drifts. To refresh: copy the part the failing test
+names from `native/jap-ridetube-d/` (never the whole carlogs.js: that drops 0.2.0's collector), run the tests, and bump this tool's version in
 `component.json`, in `mgu-repo.json` (the app's `requires`) and in the app's CHANGELOG: a refresh is a new helper
 version.
 
@@ -69,7 +75,7 @@ version.
   says the helper is not running. Nothing else is affected.
 - RideTube-specific titles and ids are not redacted here (the helper has no RideTube daemon to ask: `known` is
   empty); the generic redaction (tokens, addresses, VIN, e-mails, URL paths, video ids by context, MACs) still runs.
-- The commands.txt header says `jap-ridetube-d collect_logs` (carlogs.js is a byte-identical copy).
+- The commands.txt header says `adam-carlogs-d 0.2.0 collect (Car Logs)` (0.1.0's said `jap-ridetube-d collect_logs`).
 
 ## Licence
 

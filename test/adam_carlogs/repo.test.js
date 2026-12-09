@@ -27,7 +27,7 @@ module.exports = [
         const c = JSON.parse(fs.readFileSync(path.join(R, 'native', 'adam-carlogs-d', 'component.json'), 'utf8'));
         assert.ok(c.files.some((f) => f.path === 'LICENSE'));
         const app = JSON.parse(fs.readFileSync(path.join(R, 'apps', 'adam_carlogs', 'app.json'), 'utf8'));
-        assert.strictEqual(app.version, '0.1.0');
+        assert.strictEqual(app.version, '0.2.0');
         assert.ok(new RegExp('## ' + app.version.replace(/\./g, '\\.')).test(fs.readFileSync(path.join(R, 'apps', 'adam_carlogs', 'CHANGELOG.md'), 'utf8')));
     }],
     ['RideTube Plus\'s entries are as they were', () => {

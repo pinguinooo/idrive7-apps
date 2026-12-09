@@ -29,11 +29,11 @@ function unit(name) {
 const one = (u, sec, k) => { assert.ok(u[sec] && u[sec][k] && u[sec][k].length === 1, sec + ' ' + k + ' once'); return u[sec][k][0]; };
 
 module.exports = [
-    ['U1: component.json installs the four files and the licence, the socket and the template service, and enables the socket alone', () => {
+    ['U1: component.json installs the five files and the licence, the socket and the template service, and enables the socket alone', () => {
         const c = comp();
-        assert.deepStrictEqual([c.id, c.kind, c.version, c.license, c.uninstallable, c.mguHmi], ['adam-carlogs-d', 'tool', '0.1.0', 'GPL-3.0-or-later', true, ['ID7']]);
+        assert.deepStrictEqual([c.id, c.kind, c.version, c.license, c.uninstallable, c.mguHmi], ['adam-carlogs-d', 'tool', '0.2.0', 'GPL-3.0-or-later', true, ['ID7']]);
         assert.deepStrictEqual(c.requires, { 'mgu-deploy': '0.7.11' }, 'the deploy tool that whitelists every unit in recmgr');
-        assert.deepStrictEqual(c.files.map((f) => f.path), ['carlogsd.js', 'carlogs.js', 'remote.js', 'ytd.js', 'LICENSE']);
+        assert.deepStrictEqual(c.files.map((f) => f.path), ['carlogsd.js', 'carlogs.js', 'evidence.js', 'remote.js', 'ytd.js', 'LICENSE']);
         c.files.forEach((f) => { assert.strictEqual(f.mode, '0644'); assert.ok(fs.statSync(path.join(CL, f.from)).isFile(), f.from); });
         assert.deepStrictEqual(c.units, [{ name: 'adam-carlogs-d.socket', from: 'systemd/adam-carlogs-d.socket' },
             { name: 'adam-carlogs-d@.service', from: 'systemd/adam-carlogs-d@.service' }]);

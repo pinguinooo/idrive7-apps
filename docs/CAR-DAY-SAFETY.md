@@ -3,7 +3,7 @@
 RideTube Plus keeps its own list in `apps/ridetube_plus/src/docs/CAR-DAY-SAFETY.md`. This file is for the other apps
 that bring a root component of their own.
 
-## Car Logs 0.1.0 (adam_carlogs, helper adam-carlogs-d)
+## Car Logs 0.2.0 (adam_carlogs, helper adam-carlogs-d)
 
 What it is: [apps/adam_carlogs/README.md](../apps/adam_carlogs/README.md). It gathers the same read-only evidence as
 `tools/car-logs.sh` (including the head-unit sleep sections) without SSH and without RideTube Plus. Nothing on the car
@@ -12,10 +12,13 @@ changes but one file in RAM (`/run/adam-carlogs-d/`) and one firewall rule while
 Installing it is itself a Store update (the head-unit sleep problem shows after Store updates): **write down the time
 of the install** so the evidence can be read against it.
 
+The sleep plan these captures serve is section S of the car-day list (iDrive-Apps `docs/CAR-DAY-SAFETY.md`).
+
 ### Install
 
-- [ ] Store > Car Logs > Install. The Store installs the helper **adam-carlogs-d** with it (a root tool: its socket
-      and template unit, the files under `/var/opt/adam-carlogs-d`). Write down the time.
+- [ ] Store > Car Logs > Install. The Store installs the helper **adam-carlogs-d** 0.2.0 with it (a root tool: its
+      socket and template unit, the files under `/var/opt/adam-carlogs-d`). Car Logs is not on the car yet, so this
+      is a first install. Write down the time.
 - [ ] The helper's socket starts only when the head unit starts again (recmgr reads its new entries at boot; a car
       sleep is not a start). Before that the app says "The Car Logs helper is not running yet". Store > Settings >
       Restart head unit, once, then wait 2 minutes, then go on.
@@ -32,6 +35,24 @@ of the install** so the evidence can be read against it.
       **Download the logs**, then **Save car-logs-<date>.tar.gz** (iPhone: Files > Downloads).
 - [ ] The car screen says "Downloaded. The file is gone from the car." Send the file to Claude. Turn your phone's
       hotspot back on if the car needs internet.
+
+### What the 0.2.0 capture answers (for Claude reading the archive)
+
+- How the stop before this start ended: `files/var/opt/mgu-deploy/last-shutdown` ("<boot id> crash|normal <uptime s>"),
+  `files/var/opt/mgu-render/hmi-shutdown` ("<boot id> hmi|other|none") and `files/var/opt/waze-on-cluster/shutdown`
+  ("<boot id> running|failed|stopped ... up <s>"). A mark with the previous boot id means that shutdown reached the
+  read-only step; no mark for it means it was cut or reset before.
+- Why this start happened: commands.txt "head-unit start: reset reason, boot time, filesystem" (`ABL.reset=`,
+  `bootmode=`, `btime`, the ext4 error counters of /var/opt, watchdog bootstatus, pstore), "head-unit start: kernel
+  filesystem and reset lines" (journal recovery at mount) and "systemd: the shutdown units in this boot"
+  (`var-opt-rw.service` started in this boot means a resume happened).
+- What happened around the stop: `files/var/opt/waze-on-cluster/journal/journal-*-shutdown.log` (the kept journal of
+  a shutdown) and the `/run` ring.
+- Who kept the unit awake: "wakeup sources" (`/sys/class/wakeup` counters, debugfs `wakeup_sources`).
+- What changed and when: "installed: tools, apps and when each changed" (each tool's `versions/<v>` times and
+  `current`, each app's folder times, mgu-deploy's drop-ins, the snapshots with their `created` and `command`).
+- Every app's and tool's own lines: `files/var/opt/public/oap/oap_<uid>/data/*.log*`, `files/var/opt/<tool>/log/`.
+- The whole `var-opt-ro.service` with every drop-in (0.1.0 cut it at 40 lines).
 
 ### What each message means
 
@@ -72,6 +93,7 @@ of the install** so the evidence can be read against it.
 | What | Where proven |
 |---|---|
 | The flow, the one download, every way out deleting the file and removing the rule, uid refusals, no RideTube needed, RideTube's rule and files untouched | `test/adam_carlogs/helper.test.js` (Node 8, the real helper under an Accept=yes-like harness) |
+| 0.2.0's files and sections on a fake head-unit tree: missing, unreadable and linked files named, never a failure; the redaction; the caps and their order; read-only commands only | `test/adam_carlogs/collect.test.js`, `collect_020.test.js` |
 | systemd names an Accept=yes unix connection `<n>-<pid>-<uid>`, closes a second one, leaves no instance or process after | claudius-vm, systemd 255 (job 12062036 `vm-systemd-proof.txt`) |
 | The idle footprint from the unit files | `test/adam_carlogs/units.test.js` |
-| The car's systemd instance naming, recmgr and the per-connection exit, tm_oap_app reaching the socket, the phone reaching 8473 | Untested: this section |
+| The car's systemd instance naming, recmgr and the per-connection exit, tm_oap_app reaching the socket, the phone reaching 8473; 0.2.0's files present and readable on the car, debugfs readable, the redaction on real journals, the archive's real size and time | Untested: this section |

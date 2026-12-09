@@ -2,7 +2,7 @@
   "id": "adam_carlogs",
   "title": "Car Logs",
   "description": "Collect the car's logs into one file and download it once to your phone over the car's Wi-Fi hotspot (needs the Car Logs helper, which the Store installs with it)",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "vendor": "custom",
   "loggingId": "OAD4",
   "iconGlyph": "gauge",

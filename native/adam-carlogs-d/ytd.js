@@ -1,7 +1,7 @@
 'use strict';
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Not RideTube's daemon: only redactLog, copied verbatim from native/jap-ridetube-d/ytd.js because carlogs.js (a
-// byte-identical copy) requires ./ytd.js; test/adam_carlogs/sync.test.js fails if they drift.
+// Not RideTube's daemon: only redactLog, copied verbatim from native/jap-ridetube-d/ytd.js because carlogs.js (RideTube's,
+// its collector modified for 0.2.0) requires ./ytd.js; test/adam_carlogs/sync.test.js fails if they drift.
 const crypto = require('crypto');
 const ID_RE = /^[A-Za-z0-9_-]{11}$/;
 

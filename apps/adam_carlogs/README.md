@@ -19,6 +19,22 @@ renderer starts and stops, kernel power lines, lifecycle units). Read-only: noth
 file on /run (RAM) and, while it is offered, one firewall rule. Tokens, public addresses, the VIN, e-mail addresses,
 URL paths and MAC addresses are removed first. Each file is capped at its newest 4 MiB, all files at 24 MiB.
 
+0.2.0 adds what it takes to tell how each stop of the head unit ended and what the Store changed:
+
+- the shutdown records: `/var/opt/mgu-deploy/{last-shutdown,safe-mode-count,safe-mode-crashes,restart-requested,safe-mode}`,
+  `/var/opt/mgu-render/{hmi-shutdown,hmi-boot,status.json}`, `/var/opt/waze-on-cluster/{shutdown,shutdown-aapd,boot-recovery.json}`,
+  recmgr's and crashhandler's `restartInfo.xml`, `/run/mgu-render/trace.log` (listed first, so a full archive keeps them);
+- waze-on-cluster's kept journals (newest first) and its `/run` journal ring;
+- every app's `*.log`, `*.log.1` and settings files from its own folder (settings only while the Store's folder is
+  known, never the Store's own); every Store tool's `log/*.log*`, `<id>.local.conf` and `status.json` (from
+  mgu-updater and mgu-uplink their logs only); pstore; `/tmp/mgu-updater.log`;
+- sections: when each tool and app was installed or last changed, the reset reason (`ABL.reset=`, `bootmode=`), boot
+  time, /var/opt's ext4 error counters, watchdogs, `/proc/mounts`, wakeup sources, the shutdown units' state, the
+  kernel's filesystem and reset lines, and `var-opt-ro.service` whole.
+
+Each new file keeps its newest 512 KiB (settings and status files whole, up to 64 KiB). On top of the redaction above,
+0.2.0 masks Wi-Fi passwords and SSIDs, GitHub tokens, cookies, session ids, coordinates and street addresses.
+
 ## How it works
 
 The Store installs a small root helper with the app: **adam-carlogs-d** (`native/adam-carlogs-d`). Idle it is not
@@ -41,8 +57,8 @@ the idle footprint: [native/adam-carlogs-d/README.md](../../native/adam-carlogs-
 
 ## Status
 
-0.1.0 has run only in tests (Node 8 unit tests with the real helper under a systemd-like harness, and the systemd
-socket proof on a Linux VM). What only the car can prove:
+0.1.0 and 0.2.0 have run only in tests (Node 8 unit tests with the real helper under a systemd-like harness, the
+0.2.0 collector on a fake head-unit tree, and the systemd socket proof on a Linux VM). What only the car can prove:
 
 - that the car's systemd names a connection's helper `<n>-<pid>-<uid>` (if not, Collect says "the helper could not
   tell which app asked": it fails closed);
@@ -50,7 +66,10 @@ socket proof on a Linux VM). What only the car can prove:
   (Store > Settings > Restart head unit) that follows the install;
 - that the app (group tm_oap_app) may connect;
 - that the phone reaches port 8473 through the rule, and the after-checks in
-  [docs/CAR-DAY-SAFETY.md](../../docs/CAR-DAY-SAFETY.md) come back clean.
+  [docs/CAR-DAY-SAFETY.md](../../docs/CAR-DAY-SAFETY.md) come back clean;
+- (0.2.0) that the new files are where the upstream code puts them and readable by root, that debugfs's
+  wakeup_sources is readable, that the redaction catches what the car's real journals hold, and the archive's real
+  size and capture time.
 
 ## Safety and kill switches
 
@@ -62,8 +81,9 @@ socket proof on a Linux VM). What only the car can prove:
 
 ## Follow-up
 
-RideTube Plus's own "Collect logs for Claude" entry stays until a later RideTube Plus release removes it. The two
-share their collector code by copy; `test/adam_carlogs/sync.test.js` fails when they drift.
+RideTube Plus's own "Collect logs for Claude" entry stays until a later RideTube Plus release removes it. Since 0.2.0
+the helper's collector differs from RideTube's by design; the daemon, the server and the safeguards are still shared
+by copy, and `test/adam_carlogs/sync.test.js` fails when those drift.
 
 ## Licence
 
