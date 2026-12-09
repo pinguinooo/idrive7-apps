@@ -9,12 +9,14 @@
  *   night = { night (the car's day / night after its hold: true / false / null), raw (its last value), sub: 'waiting' |
  *   'present' | 'missing' (this unit has no such signal) } from main.js; none: nothing seen.
  *   proof = output.status().proof, heal = hudcheck.healStep's state, now = Date.now() (0.4.4: "Showing" and the Check tab
- *   come from the renderer's read-back through hudcheck.verdict, never from the settings alone).
+ *   come from the renderer's read-back through hudcheck.verdict, never from the settings alone). pedal (0.4.7): the car's pedal
+ *   signal for the HEAT SOAK mark, 'seen' | 'wait' | 'none' (main.js pedalState).
  * A control: { key (stable focus key '<page>:<setting>[:<option>|:-|:+]'), text, on, end, writes [, confirm, busy, cmd] }
  *   cmd: a command main.js runs instead of a setting (the Check tab: 'hudReset', 'refresh')
  *   writes = [[setting, value], ...] what pressing it saves; [] = nothing to change (a stepper at its end). confirm: the first
  *   press only asks (ui.js); busy: drawn dimmed, nothing to press.
- * A row: { id, kind: 'toggle' | 'pills' | 'stepper', label, desc, value, enabled, controls }
+ * A row: { id, kind: 'toggle' | 'pills' | 'stepper', label, desc, value, enabled, controls [, keys] } (keys: the settings a row of
+ *   toggle pills writes, one a control, when its id is not one setting: 0.4.7's Gauges)
  */
 const L = require('./logic');
 const G = require('./geom');
@@ -172,8 +174,9 @@ function display(m, which) {
             stepper(m, page, 'hudBarX', s.barX), { value: stepLabel(m, 'hudBarX', s.barX) });
         bar.enabled = on && barStyle;
         rows.push(bar);
+        rows.push(gaugesRow(m, s, on));
     }
-    rows.forEach((r) => { if (r.id !== 'hudBarX') r.enabled = on; });
+    rows.forEach((r) => { if (r.id !== 'hudBarX' && r.id !== 'hudGauges') r.enabled = on; });
     let action = on ? null : { key: page + ':turnon', text: 'Turn ' + D.name + ' on', writes: [[k('On'), true]] };
     if (on && which === 'hud') {
         // size, move and the bar's move back to app.json's defaults; the first press asks (ui.js), dimmed when they are already
@@ -181,6 +184,23 @@ function display(m, which) {
         action = { key: 'hud:reset', text: 'Reset HUD to defaults', writes, confirm: true, busy: !writes.length };
     }
     return { id: page, rows, note, noteTone: !on ? 'warn' : held || !shown || (v && v.code !== 'ok') ? 'warn' : 'dim', noteAction: action };
+}
+
+const GAUGES_DESC = 'Boost and oil under the rev bracket, bottom right';
+const PEDAL_WORDS = { seen: 'seen', wait: 'not seen yet', none: 'this car sends none, so it cannot show' };
+/**
+ * 0.4.7: the HUD page's Gauges row: three toggles (Boost, Oil, Heat soak; each its own bool setting). Off in Bar only (no rev
+ * bracket to sit under). With Heat soak on, the line says what HEAT SOAK means and whether the car's pedal signal came.
+ */
+function gaugesRow(m, s, on) {
+    const g = s.gauges || L.readGauges(m.get), bar = s.style === 'bar';
+    const t = (key, text, v) => ({ key: 'hud:' + key, text, on: v, writes: [[key, !v]] });
+    const desc = bar ? 'Not in Bar only: it has no rev bracket to sit under'
+        : on && g.soak ? 'HEAT SOAK = the car cutting power on a full pull (pedal signal: ' + (PEDAL_WORDS[m.pedal] || PEDAL_WORDS.wait) + ')' : GAUGES_DESC;
+    const r = row('hudGauges', 'pills', 'Gauges', desc, [t('hudBoost', 'Boost', g.boost), t('hudOil', 'Oil', g.oil), t('hudSoak', 'Heat soak', g.soak)],
+        { value: ['Boost', 'Oil', 'Heat soak'].filter((x, i) => [g.boost, g.oil, g.soak][i]).join(', ') || 'None', keys: ['hudBoost', 'hudOil', 'hudSoak'] });
+    r.enabled = on && !bar;
+    return r;
 }
 
 function behavior(m) {

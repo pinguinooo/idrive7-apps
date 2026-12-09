@@ -21,6 +21,8 @@ const cfg = L.validateConfig(require(path.join(APP, 'config.js'))).cfg;
 const FES = 'de.bmw.infotainment.drivingexcitement.FES';
 const VEHICLE = 'de.bmw.infotainment.vehicle.Vehicle';
 const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+// 0.4.7: the three Gauges toggles off: a test of 0.4.6's layers sees exactly 0.4.6's (the gauges are their own tests)
+const G0 = { hudBoost: false, hudOil: false, hudSoak: false };
 async function until(fn, ms, what) {
     const end = Date.now() + (ms || 3000);
     while (Date.now() < end) { if (fn()) return; await wait(10); }
@@ -120,6 +122,25 @@ function start(saved, visible, signals, own, more) {
     }));
 }
 
+/** 0.4.7: process.hrtime (main.js's monotonic clock: the follower, heat soak, the pedal wait) moved forward by add(ms). */
+function fakeHr() {
+    const real = process.hrtime;
+    let off = 0;
+    process.hrtime = (prev) => {
+        const t = real();
+        let ns = t[0] * 1e9 + t[1] + off * 1e6;
+        if (prev) ns -= prev[0] * 1e9 + prev[1];
+        return [Math.floor(ns / 1e9), Math.round(ns % 1e9)];
+    };
+    return { add: (ms) => { off += ms; }, restore: () => { process.hrtime = real; } };
+}
+const PEDAL = 'de.bmw.powertrain.AcceleratorPedal';
+/** The gauges fill layer's u_st values so far (the layer made with FS_GAUGE: its fs has u_boost). */
+const gaugeSt = (r) => {
+    const l = r.layers().filter((m) => m.kind === 'effect' && /u_boost/.test(m.fs))[0];
+    return l ? r.msgs.filter((m) => m.op === 'uniform' && m.name === 'u_st' && m.ref === l.ref && m.conn === l.conn).map((m) => m.v.split(' ').map(Number)) : [];
+};
+
 /** Date.now moved forward by add(ms) (a jump under wakeGapMs is not a wake); restore() puts the real one back. */
 function fakeClock() {
     const realNow = Date.now;
@@ -147,7 +168,7 @@ module.exports = [
         await r.done();
     }],
     ['no drive-mode signal at all: the setting decides; the HUD and cluster buttons toggle each display alone', async () => {
-        const r = await start({ _settingsV: 3, onlySportPlus: true, driveMode: 'sportplus', hudStyle: 'bracket', clusterStyle: 'row' });
+        const r = await start(Object.assign({ _settingsV: 3, onlySportPlus: true, driveMode: 'sportplus', hudStyle: 'bracket', clusterStyle: 'row' }, G0));
         r.sample(3000);
         await wait(100);
         assert.strictEqual(r.layers().length, 0, 'both off');
@@ -291,7 +312,7 @@ module.exports = [
         await r.done();
     }],
     ['0.4.2 (Flash mode Renderer): at the shift point every effect layer on both targets gets flash 1 and all lights in one step, every HUD style; 1 rpm under none; off 50 under', async () => {
-        const r = await start({ _settingsV: 3, hudOn: true, clusterOn: true, bothMode: 'map', driveMode: 'sportplus', leadMs: 0, flashMode: 'renderer' });
+        const r = await start(Object.assign({ _settingsV: 3, hudOn: true, clusterOn: true, bothMode: 'map', driveMode: 'sportplus', leadMs: 0, flashMode: 'renderer' }, G0));
         const key = (m) => m.conn + ':' + m.ref, ops = (op, l) => r.msgs.filter((m) => m.op === op && key(m) === key(l));
         const effects = () => r.layers().filter((m) => m.kind === 'effect');
         const st = (l) => { const u = ops('uniform', l).filter((m) => m.name === 'u_st').pop(); return u ? u.v.split(' ').map(Number) : []; };
@@ -327,7 +348,7 @@ module.exports = [
         await r.done();
     }],
     ['0.4.3 Flash mode App (default): u_on 1 before the flash u_st on every layer, then 1 / 0 every 125 ms, all in step, no animation; it stops the moment the flash ends', async () => {
-        const r = await start({ _settingsV: L.SETTINGS_V, hudOn: true, clusterOn: true, bothMode: 'map', driveMode: 'sportplus', leadMs: 0 });
+        const r = await start(Object.assign({ _settingsV: L.SETTINGS_V, hudOn: true, clusterOn: true, bothMode: 'map', driveMode: 'sportplus', leadMs: 0 }, G0));
         const key = (m) => m.conn + ':' + m.ref, effects = () => r.layers().filter((m) => m.kind === 'effect');
         r.sample(6799);
         await until(() => effects().length === 3, 3000, 'three effect layers (map slats, HUD slats, HUD fill)');
@@ -555,7 +576,7 @@ module.exports = [
             for (let i = 0; i < 6; i++) { await wait(1100); clk.add(20000); }
             await wait(1100);
             assert.ok(!r.lines.some((l) => /hud check: (rebuild|wake|gave up)/.test(l)), r.lines.join('\n'));
-            assert.strictEqual(r.msgs.filter((m) => m.op === 'layer').length, 2, 'the bracket\'s two layers, made once');
+            assert.strictEqual(r.msgs.filter((m) => m.op === 'layer').length, 4, 'the bracket\'s two layers and the gauges\' two (0.4.7), made once');
             assert.ok(r.lines.some((l) => /^cluster-render status: .*target hud: slot 0x323 scene 0x1000400 800x480: idle \| guard: hud 0x323 0x1000400 0: disabled, 2 strikes \| dcsm: Dcsm2 available$/.test(l)), r.lines.join('\n'));
             assert.strictEqual(r.lines.filter((l) => /^cluster-render status \(full\): .*guard: hud 0x323 0x1000400 0: disabled, 2 strikes/.test(l)).length, 1, r.lines.join('\n'));
             r.ui.tab(5);
@@ -608,6 +629,115 @@ module.exports = [
         assert.ok(r.lines.some((l) => /^hud check: hud ok: Showing: the renderer drew it/.test(l)), r.lines.join('\n'));
         assert.ok(!r.lines.some((l) => /hud check: rebuild/.test(l)), 'no rebuild needed: the client replays the layers');
         assert.ok(r.lines.filter((l) => /^started: /.test(l)).length === 1, 'one app start');
+        await r.done();
+    }],
+    // ---- 0.4.7: boost, oil and heat soak on the HUD ----
+    ['0.4.7 a psi car\'s raw boost 200 fills the gauge to 20 of 30 psi; a units signal after the boost corrects it, eased with no overshoot', async () => {
+        const r = await start({ _settingsV: 4, hudOn: true });
+        r.sample(3000);
+        await until(() => r.layers().length === 5, 3000, 'Large: slats, bracket, gauges');
+        r.car.extra[FES].statusSwitchDriveDynamicSport2({ displayBoostPressure: 200 });
+        // no unit yet: read as bar (2.0 bar = 29.0 psi)
+        await until(() => { const v = gaugeSt(r).pop(); return v && Math.abs(v[0] - 29.0 / 30) < 0.003; }, 3000, 'the bar reading');
+        const n0 = gaugeSt(r).length;
+        r.car.extra[VEHICLE].statusNewCurrentUnitsStatusExt({ unitOfMeasurementAirPressure: 3, unitOfMeasurementTemperature: 2 });
+        await until(() => { const v = gaugeSt(r).pop(); return v && Math.abs(v[0] - 20 / 30) < 0.003; }, 3000, '20 psi');
+        const steps = gaugeSt(r).slice(n0).map((v) => v[0]);
+        assert.ok(steps.length >= 2, 'eased in steps, not one jump: ' + steps);
+        steps.forEach((v, i) => assert.ok(v >= 20 / 30 - 0.002 && (!i || v <= steps[i - 1]), 'down to 20 psi, never past it: ' + steps));
+        assert.ok(r.lines.some((l) => l === 'boost: raw 200, car pressure ?'), r.lines.join('\n'));
+        assert.ok(r.lines.some((l) => l === 'car units: pressure PSI, temperature F'));
+        // raw 255 is no reading: dashes (-1), at once
+        r.car.extra[FES].statusSwitchDriveDynamicSport2({ displayBoostPressure: 255 });
+        await until(() => gaugeSt(r).pop()[0] === -1, 3000, 'no reading');
+        // the oil (C from the car) and its zone: 268 F amber
+        r.car.emit({ rpm: 3000, oil: (268 - 32) / 1.8, gear: 3 }, Date.now());
+        await until(() => { const v = gaugeSt(r).pop(); return v[3] === 1 && Math.abs(v[1] - (268 - 120) / 180) < 0.006; }, 3000, 'oil 268 F amber');
+        assert.ok(!r.lines.some((l) => /^ERR/.test(l)), r.lines.join('\n'));
+        await r.done();
+    }],
+    ['0.4.7 a sagging full-pedal pull turns HEAT SOAK on (logged with its numbers in lb-ft, psi, F) and draws the mark as one frame op; recovery is logged off', async () => {
+        const hr = fakeHr();
+        let r = null;
+        try {
+            r = await start({ _settingsV: 4, hudOn: true });
+            r.sample(3000);
+            await until(() => r.layers().length === 5, 3000, 'layers');
+            const img = r.layers().filter((m) => m.kind === 'image' && m.z === 3)[0];
+            r.car.extra[PEDAL].AngleAcceleratorPedal({ actualValueAngleAcceleratorPedal: 4000 });   // 100 %
+            const TQ = (rpm) => (rpm < 5000 ? 500 : 500 * 5000 / rpm);
+            const pull = (k) => { const out = []; for (let rpm = 3000; rpm <= 5500; rpm += 80) out.push({ rpm, torque: TQ(rpm) * k, speed: rpm / 51, gear: 3, oil: 105 }); return out; };
+            const cruise = () => Array.from({ length: 50 }, () => ({ rpm: 2000, torque: 120, speed: 74, gear: 6, oil: 105 }));
+            const feed = async (list) => { for (const x of list) { hr.add(100); r.car.emit(Object.assign({}, x, { speed: x.speed + Math.random() * 1e-6 }), Date.now()); } await wait(20); };
+            for (let i = 0; i < 3; i++) { await feed(pull(1)); await feed(cruise()); }
+            assert.ok(!r.lines.some((l) => /^heat soak:/.test(l)), 'normal pulls never fire');
+            const f0 = r.msgs.filter((m) => m.op === 'frame' && m.ref === img.ref && m.conn === img.conn).length;
+            await feed(pull(0.78));
+            const on = r.lines.filter((l) => /^heat soak: on/.test(l));
+            assert.strictEqual(on.length, 1, r.lines.join('\n'));
+            assert.ok(/^heat soak: on \(power pull-back: torque \d+ of \d+ lb-ft \(7\d %\), boost \? of \? psi, gear 3, \d+ rpm, pedal 100 %, oil 221 F, held 2\.0 s\)$/.test(on[0]), on[0]);
+            await until(() => r.msgs.filter((m) => m.op === 'frame' && m.ref === img.ref && m.conn === img.conn).length === f0 + 1, 3000, 'the mark drawn');
+            const fr = r.msgs.filter((m) => m.op === 'frame' && m.ref === img.ref && m.conn === img.conn).pop();
+            assert.strictEqual(fr.rects.length, 1, 'one rect: the mark box');
+            // recovered pulls after minOn: off
+            hr.add(cfg.heatSoak.minOnMs);
+            await feed(cruise());
+            await feed(pull(0.99));
+            assert.ok(r.lines.some((l) => /^heat soak: off \(recovered: /.test(l)), r.lines.join('\n'));
+            await until(() => r.msgs.filter((m) => m.op === 'frame' && m.ref === img.ref && m.conn === img.conn).length === f0 + 2, 3000, 'the mark gone');
+            // the toggle off: the same pull never draws a mark (the layer is made without one)
+            assert.ok(r.lines.some((l) => /^pedal: raw 4000$/.test(l)));
+        } finally { hr.restore(); }
+        assert.ok(!r.lines.some((l) => /^ERR/.test(l)), r.lines.join('\n'));
+        await r.done();
+    }],
+    ['0.4.7 no pedal value 60 s after the start: logged once, the HUD page says the car sends none; a pedal interface the unit lacks says so at once', async () => {
+        const hr = fakeHr();
+        let r = null;
+        try {
+            r = await start({ _settingsV: 4, hudOn: true }, true, undefined, true);
+            r.ui.tab(1);
+            await until(() => r.ui.frame && r.ui.frame.texts.some((t) => /pedal signal: not seen yet/.test(t)), 3000, 'not seen yet');
+            hr.add(61000);
+            await until(() => r.lines.some((l) => l === 'WARN pedal: no value from the car (the HEAT SOAK mark cannot show without it)'), 3000, 'the pedal line');
+            await until(() => r.ui.frame.texts.some((t) => /pedal signal: this car sends none, so it cannot show/.test(t)), 3000, 'none on the page');
+            await wait(1200);
+            assert.strictEqual(r.lines.filter((l) => /pedal: no value/.test(l)).length, 1, 'once');
+        } finally { hr.restore(); }
+        await r.done();
+        // a pedal value: "seen" on the page, and no no-value line even after 60 s
+        const hr2 = fakeHr();
+        let y = null;
+        try {
+            y = await start({ _settingsV: 4, hudOn: true }, true, undefined, true);
+            y.ui.tab(1);
+            y.car.extra[PEDAL].AngleAcceleratorPedal({ actualValueAngleAcceleratorPedal: 800 });
+            await until(() => y.ui.frame && y.ui.frame.texts.some((t) => /pedal signal: seen\)$/.test(t)), 3000, 'seen');
+            hr2.add(61000);
+            await wait(1300);
+            assert.ok(!y.lines.some((l) => /pedal: no value/.test(l)), y.lines.join('\n'));
+            assert.ok(y.ui.frame.texts.some((t) => /pedal signal: seen\)$/.test(t)), 'still seen');
+            assert.ok(y.lines.some((l) => l === 'pedal: raw 800'));
+        } finally { hr2.restore(); }
+        await y.done();
+        const signals = { watch: (iface) => Promise.resolve(iface === PEDAL ? { error: 'no such interface' } : { available: true }) };
+        const n = await start({ _settingsV: 4, hudOn: true }, true, signals, true);
+        n.ui.tab(1);
+        await until(() => n.lines.some((l) => l === 'WARN pedal: no such interface (the HEAT SOAK mark cannot show without it)'), 3000, 'the watch error');
+        await until(() => n.ui.frame && n.ui.frame.texts.some((t) => /this car sends none/.test(t)), 3000, 'none at once');
+        await n.done();
+    }],
+    ['0.4.7 the started line names the three toggles; a toggle off rebuilds the gauges without its part; all off makes exactly 0.4.6\'s layers', async () => {
+        const r = await start({ _settingsV: 4, hudOn: true, hudSoak: false });
+        assert.ok(r.lines.some((l) => /^started: .*, hud large, gauges boost on oil on heat soak off, flash app/.test(l)), r.lines.join('\n'));
+        r.sample(3000);
+        await until(() => r.layers().length === 5, 3000, 'five');
+        r.settings.set('hudBoost', false);
+        r.settings.set('hudOil', false);
+        await until(() => r.layers().length === 3, 3000, 'all off: three');
+        assert.deepStrictEqual(r.layers().map((m) => m.z), [2, 0, 1], '0.4.6: slats, bracket image, fill');
+        r.settings.set('hudSoak', true);
+        await until(() => r.layers().length === 4 && r.layers().some((m) => m.kind === 'image' && m.z === 3), 3000, 'the mark\'s image alone');
         await r.done();
     }],
 ];

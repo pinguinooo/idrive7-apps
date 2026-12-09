@@ -132,11 +132,11 @@ module.exports = [
     ['app.json style settings match config.js: defaults, option ids, size and brightness steps, ASCII labels', () => {
         const spec = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'apps', 'adam_shiftlights', 'app.json'), 'utf8'));
         const item = (k) => spec.settings.filter((s) => s.key === k)[0];
-        assert.strictEqual(spec.version, '0.4.6');
+        assert.strictEqual(spec.version, '0.4.7');
         assert.strictEqual(spec.mguAppStartType, 'autostart');
         // in page order (Home, HUD, Cluster, Behavior, About): the HMI's settings list reads the same way
         assert.deepStrictEqual(spec.settings.map((s) => s.key),
-            ['hudOn', 'clusterOn', 'bothMode', 'hudStyle', 'hudSize', 'hudBright', 'hudNightMode', 'hudX', 'hudY', 'hudBarX',
+            ['hudOn', 'clusterOn', 'bothMode', 'hudStyle', 'hudSize', 'hudBright', 'hudNightMode', 'hudX', 'hudY', 'hudBarX', 'hudBoost', 'hudOil', 'hudSoak',
                 'clusterStyle', 'clusterSize', 'clusterBright', 'clusterNightMode', 'clusterX', 'clusterY',
                 'onlySportPlus', 'autoStart', 'leadMs', 'rpmPoll', 'driveMode', 'comfortStart', 'comfortShift', 'sportStart', 'sportShift', 'sportplusStart', 'sportplusShift',
                 'layout', 'renderer', 'demo', 'flashMode']);
@@ -162,12 +162,27 @@ module.exports = [
         const fes = sig['de.bmw.infotainment.drivingexcitement.FES'];
         assert.strictEqual(fes.statusFESVehicleDynamicSwitchHMI, 's');
         assert.ok(typeof fes._optional === 'string' && fes._optional.length > 10);
+        // 0.4.7: boost and torque on the same optional interface (M Track's flags); the pedal and lateral g, each optional
+        assert.deepStrictEqual(Object.keys(fes).sort(), ['_optional', 'statusActualValueTorque2', 'statusFESVehicleDynamicSwitchHMI', 'statusSwitchDriveDynamicSport2']);
+        assert.deepStrictEqual([fes.statusActualValueTorque2, fes.statusSwitchDriveDynamicSport2], ['rs', 'rs']);
+        assert.ok(/boost/.test(fes._optional) && /HEAT SOAK/.test(fes._optional));
+        const ped = sig['de.bmw.powertrain.AcceleratorPedal'], cds2 = sig['de.bmw.infotainment.vehicle.CDS2'];
+        assert.deepStrictEqual(Object.keys(ped).sort(), ['AngleAcceleratorPedal', '_optional']);
+        assert.strictEqual(ped.AngleAcceleratorPedal, 's');
+        assert.ok(/HEAT SOAK mark never shows/.test(ped._optional));
+        assert.deepStrictEqual(Object.keys(cds2).sort(), ['_optional', 'statusLateralAccelerationMassCenter']);
+        assert.strictEqual(cds2.statusLateralAccelerationMassCenter, 'rs');
+        assert.ok(typeof cds2._optional === 'string' && cds2._optional.length > 10);
+        assert.deepStrictEqual(Object.keys(sig).sort(), ['de.bmw.infotainment.drivingexcitement.FES', 'de.bmw.infotainment.vehicle.CDS', 'de.bmw.infotainment.vehicle.CDS2',
+            'de.bmw.infotainment.vehicle.Vehicle', 'de.bmw.infotainment.vehicle.Vehicle2', 'de.bmw.infrastructure.VehicleInformation', 'de.bmw.powertrain.AcceleratorPedal']);
+        // 0.4.7: the three Gauges toggles, bool, default on, right after the shift bar's move
+        assert.deepStrictEqual(['hudBoost', 'hudOil', 'hudSoak'].map((k) => [item(k).type, item(k).default]), [['bool', true], ['bool', true], ['bool', true]]);
         // 0.4.3: the day / night (getter + notifier, as Cluster Info installs it on a G05), optional: a unit without the
         // interface still installs the app (Night dim Auto then stays at full brightness)
         const veh = sig['de.bmw.infotainment.vehicle.Vehicle'];
-        assert.deepStrictEqual(Object.keys(veh).sort(), ['_optional', 'statusDayNightChangeOver']);
-        assert.strictEqual(veh.statusDayNightChangeOver, 'rs');
-        assert.ok(typeof veh._optional === 'string' && /full brightness/.test(veh._optional));
+        assert.deepStrictEqual(Object.keys(veh).sort(), ['_optional', 'statusDayNightChangeOver', 'statusNewCurrentUnitsStatusExt']);
+        assert.deepStrictEqual([veh.statusDayNightChangeOver, veh.statusNewCurrentUnitsStatusExt], ['rs', 'rs']);
+        assert.ok(typeof veh._optional === 'string' && /full brightness/.test(veh._optional) && /bar/.test(veh._optional));
         assert.deepStrictEqual([item('flashMode').type, item('flashMode').default, item('flashMode').options.map((o) => o[0])], ['choice', 'app', L.FLASH_MODES]);
     }],
     ['app.json lead and Fast RPM settings match config.js; bad rpm values fall back; no preview setting left', () => {
@@ -208,8 +223,9 @@ module.exports = [
         // and the three shift (all red) settings go in 100 rpm steps (every old step is still one). 0.4.3: the HUD's move
         // steps say which is the default, the bar's own move defaults to 0, the manual night dim (a bool) is replaced by
         // Night dim Auto / On / Off under new keys (a saved true moves to On once: migrateSettings), and Flash mode is new.
+        // 0.4.7: the three Gauges toggles (new keys, default on: no migration, no reset).
         // Nothing else moved: every other key keeps its type, default, steps and option ids.
-        const NEW = ['hudBarX', 'hudNightMode', 'clusterNightMode', 'flashMode'], GONE = ['hudNight', 'clusterNight'];
+        const NEW = ['hudBarX', 'hudNightMode', 'clusterNightMode', 'flashMode', 'hudBoost', 'hudOil', 'hudSoak'], GONE = ['hudNight', 'clusterNight'];
         const evolved = now.filter((e) => NEW.indexOf(e.key) < 0);
         const old = (k) => was.filter((e) => e.key === k)[0];
         assert.deepStrictEqual(evolved.map((e) => e.key), was.map((e) => e.key).filter((k) => GONE.indexOf(k) < 0));

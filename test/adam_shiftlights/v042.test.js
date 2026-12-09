@@ -84,11 +84,11 @@ module.exports = [
         assert.deepStrictEqual([row.enabled, row.desc], [false, 'Only for the Large and Bar only styles']);
         assert.ok(P.controlsOf(fine).every((c) => !/hudBarX/.test(c.key)));
     }],
-    ['a saved hudStyle "classic" keeps working: read as Small with no warning, three layers (bar, bracket image, fill), no cells', () => {
+    ['a saved hudStyle "classic" keeps working: read as Small with no warning, three layers (bar, bracket image, fill) and the gauges, no cells', () => {
         const s = L.readStyle(cfg, (k) => ({ hudStyle: 'classic', hudSize: 110, hudX: -80, hudY: 60, hudBarX: 70 }[k]), 'hud');
         assert.deepStrictEqual([s.style, s.warnings.filter((w) => /hudStyle/.test(w))], ['classic', []]);
         const specs = G.layersFor(cfg, 'hud', { cluster: L.readStyle(cfg, () => undefined, 'cluster'), hud: s });
-        assert.deepStrictEqual(specs.map((x) => x.role), ['slats', 'bracketImg', 'bracketFill']);
+        assert.deepStrictEqual(specs.map((x) => x.role), ['slats', 'bracketImg', 'bracketFill', 'gaugesImg', 'gaugesFill']);   // 0.4.7: the gauges (default on)
         assert.ok(specs.every((x) => G.inside(x.rect, 'hud') && x.cells === undefined));
         assert.deepStrictEqual(SPEC.settings.filter((x) => x.key === 'hudStyle')[0].options.map((o) => o[0]), ['large', 'classic', 'bar', 'bracket']);
         const v = P.view(1, model({ hudOn: true, hudStyle: 'classic' })).rows[0];

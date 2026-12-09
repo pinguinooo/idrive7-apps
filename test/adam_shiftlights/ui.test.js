@@ -84,7 +84,7 @@ module.exports = [
     ['knob order: tabs, then each page\'s targets top to bottom, left to right ("-" before "+")', () => {
         const on = model({ hudOn: true, clusterOn: true });
         assert.deepStrictEqual(own(0, on).keys, ['home:hudOn', 'home:clusterOn'].concat(pm('home', 'bothMode', ['hud', 'cluster', 'map']), ['home:alloff']));
-        const disp = (p, styles) => pm(p, p + 'Style', styles).concat(st(p, p + 'Size'), st(p, p + 'Bright'), pm(p, p + 'NightMode', ['auto', 'on', 'off']), st(p, p + 'X'), st(p, p + 'Y'), p === 'hud' ? st(p, 'hudBarX') : []);
+        const disp = (p, styles) => pm(p, p + 'Style', styles).concat(st(p, p + 'Size'), st(p, p + 'Bright'), pm(p, p + 'NightMode', ['auto', 'on', 'off']), st(p, p + 'X'), st(p, p + 'Y'), p === 'hud' ? st(p, 'hudBarX').concat(['hud:hudBoost', 'hud:hudOil', 'hud:hudSoak']) : []);
         assert.deepStrictEqual(own(1, on).keys, disp('hud', ['large', 'classic', 'bar', 'bracket']));
         assert.deepStrictEqual(own(2, on).keys, disp('cluster', ['large', 'classic', 'row', 'stock']));
         assert.deepStrictEqual(own(1, model({})).keys, ['hud:turnon'], 'HUD off: only the button that turns it on');
@@ -173,5 +173,35 @@ module.exports = [
         assert.ok(r.textWidth(v.detail, 20) <= 1520, v.detail);
         assert.ok(r.textWidth(v.note, 26, { font: 'bold' }) <= 900, v.note);
         assert.ok(r.textWidth('Blocked: the renderer turned the HUD off', 22, { font: 'bold' }) <= 664, 'the Home card state line');
+    }],
+    ['0.4.7 the HUD page\'s eight rows end above 520; the longest Gauges line fits left of its pills', () => {
+        const u = createUi(), rec = new Recorder(1600, 520, { textScale: 1 }).reset(), texts = [], text = rec.text;
+        rec.own = true; rec.chrome = { tabs: null };
+        rec.text = function (str) { texts.push(String(str)); return text.apply(this, arguments); };
+        u.tab(1);
+        u.draw(rec, t, model({ hudOn: true }, { pedal: 'none' }), () => () => {});
+        const r = { r: Object.assign(rec, { texts }) };
+        const rows = r.r.targets.filter((g) => /^hud:/.test(g.key));
+        assert.ok(rows.length >= 20, rows.length + ' targets');
+        assert.ok(rows.every((g) => g.y + g.h <= 520), JSON.stringify(rows.map((g) => [g.key, g.y + g.h])));
+        const pill = rows.filter((g) => g.key === 'hud:hudBoost')[0];
+        const desc = 'HEAT SOAK = the car cutting power on a full pull (pedal signal: this car sends none, so it cannot show)';
+        assert.ok(r.r.texts.indexOf(desc) >= 0, 'drawn');
+        assert.ok(40 + 24 + r.r.textWidth(desc, 18) < pill.x - 20, 'ends at ' + (64 + r.r.textWidth(desc, 18)) + ', the pills start at ' + pill.x);
+    }],
+    ['0.4.7 the Check tab with five layers (all waiting, long last-sent texts): every row fits its column and Last written keeps its time', () => {
+        const T0 = new Date(2026, 11, 9, 18, 20, 55).getTime();
+        const roles = [['slats', 'u_st 10 1 0.35 -0.2'], ['bracketImg', 'opacity 0.35, gear 3'], ['bracketFill', 'u_st 6543.21 1 0.35 0'], ['gaugesImg', 'opacity 0.35, mark on'], ['gaugesFill', 'u_st 0.966 0.5111 0.35 2']];
+        const proof = { link: 'ready', backend: 'id7', holding: false, madeAt: T0, linkAt: T0, restartedAt: null, targets: { hud: { state: 'waiting', holder: 'adam_mtrack', reason: 'scene id in use', at: T0 } }, status: null,
+            layers: roles.map((r, i) => ({ which: 'hud', target: 'hud', role: r[0], ref: i + 1, state: 'waiting', reason: 'target idle', lastSent: r[1], lastSentAt: T0 })) };
+        const u = createUi(), rec = new Recorder(1600, 520, { textScale: 1 }).reset(), texts = [], text = rec.text;
+        rec.own = true; rec.chrome = { tabs: null };
+        rec.text = function (str) { texts.push(String(str)); return text.apply(this, arguments); };
+        u.tab(5);
+        u.draw(rec, t, model({ hudOn: true }, { proof, heal: {}, now: T0 }), () => () => {});
+        const last = texts.filter((x) => /gaugesFill u_st|\.\.\./.test(x) && / at 18:20:55$/.test(x));
+        assert.ok(last.length >= 1, texts.join(' | '));
+        texts.filter((x) => x.length > 40).forEach((x) => assert.ok(rec.textWidth(x, 20) <= 1520 - 324 + 1, x));
+        assert.ok(texts.some((x) => /^slats #1 waiting \(target idle\)/.test(x)), 'the Layers row keeps its start');
     }],
 ];

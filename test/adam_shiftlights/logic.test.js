@@ -394,4 +394,86 @@ module.exports = [
         assert.strictEqual(L.readLead(cfg, get({ rpmPoll: false })).poll, false);
         assert.strictEqual(L.readLead(cfg, () => { throw new Error('x'); }).leadMs, 60);
     }],
+    // ---- 0.4.7: the boost follower, the boost unit, the Gauges toggles, the fills, the new config blocks ----
+    ['0.4.7 makeFollower: the first value lands at once; a step eases toward the target and never passes it; snap; minStepMs; null resets', () => {
+        const B = cfg.boostBar, f = L.makeFollower(B);
+        assert.strictEqual(f(0.2, 0), 0.2, 'the first value at once');
+        assert.ok(f.settled());
+        const y1 = f(0.8, 40);
+        assert.ok(y1 > 0.2 && y1 < 0.8, 'eased: ' + y1);
+        assert.ok(Math.abs(y1 - (0.2 + 0.6 * (1 - Math.exp(-40 / B.tauMs)))) < 1e-9, 'the time constant');
+        assert.strictEqual(f.settled(), false);
+        assert.strictEqual(f(0.8, 40 + B.minStepMs - 1), y1, 'no new value inside minStepMs');
+        let y = y1, t = 40;
+        for (let i = 0; i < 20; i++) { t += B.minStepMs; const n = f(0.8, t); assert.ok(n >= y && n <= 0.8, 'never past the target: ' + n); y = n; }
+        assert.strictEqual(y, 0.8, 'snapped onto it');
+        assert.ok(f.settled());
+        t += B.minStepMs;
+        const d = f(0.1, t);
+        assert.ok(d < 0.8 && d > 0.1, 'eases down too: ' + d);
+        assert.strictEqual(f(null, t + 100), null, 'no reading: null at once');
+        assert.strictEqual(f(0.5, t + 140), 0.5, 'after a null: the next value at once');
+        assert.strictEqual(f(0.9, t + 140 - 3600000), 0.9, 'the clock went back: the value at once');
+        // a long quiet spell (nothing stepped it): the new target eases in over steps (a step counts at most minStepMs), never jumps
+        const g = f(0.3, t + 140 - 3600000 + 10 * 60000);
+        assert.ok(Math.abs(g - (0.9 - 0.6 * (1 - Math.exp(-B.minStepMs / B.tauMs)))) < 1e-9, 'one minStepMs of easing: ' + g);
+        assert.strictEqual(L.makeFollower(B)(NaN, 0), null);
+    }],
+    ['0.4.7 fesBoostBar: raw 200 on a psi car is 20.0 psi, on a bar car 2.0 bar (29.0 psi); an unknown unit reads as bar; no value is null', () => {
+        const psi = (b) => Math.round(b * L.PSI_PER_BAR * 10) / 10;
+        assert.strictEqual(psi(L.fesBoostBar(200 * 0.01, 'PSI')), 20);
+        assert.strictEqual(L.fesBoostBar(2, 'BAR'), 2);
+        assert.strictEqual(psi(L.fesBoostBar(2, 'BAR')), 29);
+        [null, undefined, 'KPA', '?'].forEach((u) => assert.strictEqual(L.fesBoostBar(2, u), 2, String(u)));
+        [null, undefined, NaN, '2'].forEach((b) => assert.strictEqual(L.fesBoostBar(b, 'PSI'), null, String(b)));
+        // the car's raw 255 is no value (config.js scaling, main.js reads it before fesBoostBar)
+        assert.deepStrictEqual(cfg.scaling.boost, { factor: 0.01, offset: 0, invalid: 255 });
+    }],
+    ['0.4.7 readGauges: on unless saved false; a saved value that is not true or false reads on with a warning naming the key', () => {
+        const get = (o) => (k) => o[k];
+        assert.deepStrictEqual(L.readGauges(get({})), { warnings: [], boost: true, oil: true, soak: true });
+        assert.deepStrictEqual(L.readGauges(get({ hudBoost: false, hudOil: true, hudSoak: false })), { warnings: [], boost: false, oil: true, soak: false });
+        const bad = L.readGauges(get({ hudBoost: 'no', hudOil: null, hudSoak: 0 }));
+        assert.deepStrictEqual([bad.boost, bad.oil, bad.soak], [true, true, true]);
+        assert.deepStrictEqual(bad.warnings.map((w) => w.split(':')[0]), ['hudBoost', 'hudOil', 'hudSoak']);
+        assert.deepStrictEqual(L.readGauges(() => { throw new Error('x'); }), { warnings: [], boost: true, oil: true, soak: true });
+        // the HUD's readStyle carries them, warnings included; the cluster's has none
+        const s = L.readStyle(cfg, get({ hudOil: false, hudSoak: 'x' }), 'hud');
+        assert.deepStrictEqual([s.gauges.boost, s.gauges.oil, s.gauges.soak], [true, false, true]);
+        assert.ok(s.warnings.some((w) => /^hudSoak: "x"/.test(w)));
+        assert.strictEqual(L.readStyle(cfg, get({}), 'cluster').gauges, undefined);
+    }],
+    ['0.4.7 gaugeFractions: boost over 0 to 30 psi and oil over 120 to 300 F, clamped; no value null; the oil zone in C (265 F amber, 275 F red)', () => {
+        const Gc = cfg.hudStyles.gauges, fr = (b, o) => L.gaugeFractions(Gc, b, o), toC = (f) => (f - 32) / 1.8;
+        assert.ok(Math.abs(fr(20 / L.PSI_PER_BAR, null).boost - 2 / 3) < 1e-9);
+        assert.deepStrictEqual([fr(-0.5, null).boost, fr(3, null).boost, fr(null, null).boost, fr(NaN, null).boost], [0, 1, null, null]);
+        assert.deepStrictEqual([fr(null, toC(120)).oil, fr(null, toC(300)).oil, fr(null, toC(400)).oil, fr(null, 20).oil], [0, 1, 1, 0]);
+        assert.ok(Math.abs(fr(null, toC(210)).oil - 0.5) < 1e-9);
+        assert.deepStrictEqual([fr(null, -40).oil, fr(null, -48).oil, fr(null, null).oil, fr(null, undefined).oil], [null, null, null, null], 'oil at or under -40 C: the car\'s raw 0');
+        assert.deepStrictEqual([250, 264.9, 265, 268, 274.9, 275, 280].map((f) => fr(null, toC(f)).zone), [0, 0, 1, 1, 1, 2, 2]);
+        assert.strictEqual(fr(null, null).zone, 0);
+    }],
+    ['0.4.7 validateConfig: heatSoak, boostBar, scaling and hudStyles.gauges each fall back alone on a bad value', () => {
+        const bad = (fn) => { const c = JSON.parse(JSON.stringify(config)); fn(c); return L.validateConfig(c); };
+        const cases = [
+            ['heatSoak', (c) => { c.heatSoak.sagOff = 0.2; }, /^heatSoak: rpmMin < rpmMax, sagOff < sagOn/],
+            ['heatSoak', (c) => { c.heatSoak.onHoldMs = -1; }, /^heatSoak: every value/],
+            ['heatSoak', (c) => { delete c.heatSoak.speedStaleMs; }, /^heatSoak: every value/],
+            ['boostBar', (c) => { c.boostBar.minStepMs = 5; }, /^boostBar: tauMs must be/],
+            ['boostBar', (c) => { c.boostBar.tauMs = 0; }, /^boostBar: tauMs must be/],
+            ['scaling', (c) => { c.scaling.pedal.min = 200; }, /^scaling: pedal needs min < max/],
+            ['scaling', (c) => { delete c.scaling.accel; }, /^scaling: boost, pedal and accel/],
+            ['gauges', (c) => { c.hudStyles.gauges.oilAmberF = 280; }, /^hudStyles\.gauges: oilF/],
+            ['gauges', (c) => { c.hudStyles.gauges.x1 = 400; }, /^hudStyles\.gauges: x0 < x1/],
+            ['gauges', (c) => { c.hudStyles.gauges.slots.oil = 470; }, /^hudStyles\.gauges: does not fit the hud/],
+            ['gauges', (c) => { c.hudStyles.gauges.text.sw = 0; }, /^hudStyles\.gauges: icon, unitBase/],
+        ];
+        cases.forEach((x) => {
+            const r = bad(x[1]);
+            assert.ok(r.errors.some((e) => x[2].test(e)), x[0] + ': ' + r.errors.join(' | '));
+            const got = x[0] === 'gauges' ? r.cfg.hudStyles.gauges : r.cfg[x[0]], want = x[0] === 'gauges' ? L.DEFAULTS.hudStyles.gauges : L.DEFAULTS[x[0]];
+            assert.deepStrictEqual(got, want, x[0]);
+            assert.strictEqual(r.errors.length, 1, 'only that block: ' + r.errors.join(' | '));
+        });
+    }],
 ];

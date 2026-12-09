@@ -64,7 +64,7 @@ module.exports = [
     ['every app.json setting sits on exactly one page', () => {
         const seen = {};
         views(model({})).forEach((v) => {
-            const keys = (v.cards || []).map((c) => c.id).concat((v.rows || []).map((r) => r.id));
+            const keys = (v.cards || []).map((c) => c.id).concat([].concat.apply([], (v.rows || []).map((r) => r.keys || [r.id])));
             (v.modes || []).forEach((x) => keys.push(x.start.key, x.shift.key));
             keys.forEach((k) => { seen[k] = (seen[k] || []).concat(v.id); });
         });
@@ -72,7 +72,7 @@ module.exports = [
         assert.deepStrictEqual(Object.keys(seen).sort(), SPEC.settings.map((s) => s.key).sort());
     }],
     ['pill options are app.json\'s option ids, in order; the selected pill is the value in use', () => {
-        views(model({ hudStyle: 'bar', clusterStyle: 'stock', driveMode: 'comfort', bothMode: 'map', demo: 'off' })).forEach((v) => (v.rows || []).filter((r) => r.kind === 'pills').forEach((r) => {
+        views(model({ hudStyle: 'bar', clusterStyle: 'stock', driveMode: 'comfort', bothMode: 'map', demo: 'off' })).forEach((v) => (v.rows || []).filter((r) => r.kind === 'pills' && !r.keys).forEach((r) => {
             assert.deepStrictEqual(r.controls.map((c) => c.key.split(':')[2]), item(r.id).options.map((o) => o[0]), r.id);
             assert.strictEqual(r.controls.filter((c) => c.on).length, 1, r.id);
         }));
@@ -85,7 +85,7 @@ module.exports = [
         STATES.forEach((st) => views(model(st)).forEach((v) => {
             const own = {};
             (v.cards || []).forEach((c) => c.controls.forEach((x) => { own[x.key] = c.id; }));
-            (v.rows || []).forEach((r) => r.controls.forEach((x) => { own[x.key] = r.id; }));
+            (v.rows || []).forEach((r) => r.controls.forEach((x) => { own[x.key] = r.keys ? x.key.split(':')[1] : r.id; }));
             (v.modes || []).forEach((r) => [r.start, r.shift].forEach((c) => c.controls.forEach((x) => { own[x.key] = c.key; })));
             P.controlsOf(v).forEach((c) => {
                 assert.ok(/^[a-z]+:[A-Za-z]+(:[a-z+-]+)?$/.test(c.key), c.key);
@@ -250,5 +250,30 @@ module.exports = [
         assert.deepStrictEqual([row(nost, 'Renderer guard'), row(nost, 'Display link')], ['-', '-']);
         [dis, one, none, down, yet, nost].forEach((v) => { assert.strictEqual(v.lines.length, 11); assert.ok(!v.lines.some((l) => / ago\b/.test(l[1])), 'absolute times only'); });
         [dis, one].forEach((v) => strings(v, []).forEach((t) => assert.ok(/^[\x20-\x7e]*$/.test(t), 'ASCII only (the kit fonts): ' + t)));
+    }],
+    ['0.4.7 HUD page: a Gauges row (Boost, Oil, Heat soak toggles) after the shift bar; off in Bar only and with the HUD off; the pedal line', () => {
+        const row = (saved, more) => P.view(1, model(saved, more)).rows.filter((r) => r.id === 'hudGauges')[0];
+        const on = row({ hudOn: true }, { pedal: 'wait' }), ids = P.view(1, model({ hudOn: true })).rows.map((r) => r.id);
+        assert.deepStrictEqual(ids.slice(-2), ['hudBarX', 'hudGauges']);
+        assert.deepStrictEqual([on.kind, on.label, on.enabled, on.value, on.keys], ['pills', 'Gauges', true, 'Boost, Oil, Heat soak', ['hudBoost', 'hudOil', 'hudSoak']]);
+        assert.deepStrictEqual(on.controls.map((c) => [c.key, c.text, c.on, c.writes]),
+            [['hud:hudBoost', 'Boost', true, [['hudBoost', false]]], ['hud:hudOil', 'Oil', true, [['hudOil', false]]], ['hud:hudSoak', 'Heat soak', true, [['hudSoak', false]]]]);
+        const mixed = row({ hudOn: true, hudBoost: false, hudSoak: 'junk' });
+        assert.deepStrictEqual(mixed.controls.map((c) => [c.on, c.writes[0][1]]), [[false, true], [true, false], [true, false]], 'garbage reads on (what the app uses)');
+        assert.strictEqual(row({ hudOn: true, hudBoost: false, hudOil: false, hudSoak: false }).value, 'None');
+        // the line: the first match wins (design.md)
+        const D = (saved, pedal) => row(Object.assign({ hudOn: true }, saved), { pedal }).desc;
+        assert.strictEqual(row({}).desc, 'Boost and oil under the rev bracket, bottom right', 'HUD off');
+        assert.strictEqual(row({}).enabled, false);
+        assert.deepStrictEqual([D({ hudStyle: 'bar' }, 'seen'), row({ hudOn: true, hudStyle: 'bar' }).enabled], ['Not in Bar only: it has no rev bracket to sit under', false]);
+        assert.strictEqual(D({ hudSoak: false }, 'seen'), 'Boost and oil under the rev bracket, bottom right');
+        assert.strictEqual(D({}, 'seen'), 'HEAT SOAK = the car cutting power on a full pull (pedal signal: seen)');
+        assert.strictEqual(D({}, 'wait'), 'HEAT SOAK = the car cutting power on a full pull (pedal signal: not seen yet)');
+        assert.strictEqual(D({}, undefined), 'HEAT SOAK = the car cutting power on a full pull (pedal signal: not seen yet)');
+        assert.strictEqual(D({}, 'none'), 'HEAT SOAK = the car cutting power on a full pull (pedal signal: this car sends none, so it cannot show)');
+        ['classic', 'bracket'].forEach((st) => assert.strictEqual(row({ hudOn: true, hudStyle: st }).enabled, true, st));
+        assert.ok(P.controlsOf(P.view(1, model({ hudOn: true, hudStyle: 'bar' }))).every((c) => !/hudBoost|hudOil|hudSoak/.test(c.key)));
+        // never "hot oil" wording: it cannot tell heat from another power cut
+        [D({}, 'seen'), D({}, 'none')].forEach((t) => assert.ok(!/hot|oil temp|coolant/i.test(t), t));
     }],
 ];

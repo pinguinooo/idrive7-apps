@@ -229,7 +229,7 @@ module.exports = [
         const r = rig();
         r.out.apply(A(false));
         const cr = r.cr(), layers = cr.n;
-        assert.strictEqual(layers, 3, 'HUD Large: slats, bracket image, fill');
+        assert.strictEqual(layers, 5, 'HUD Large: slats, bracket image, fill, and 0.4.7\'s gauges image and fill (which never flash)');
         assert.deepStrictEqual(r.timers.live, [], 'no ticker before a flash');
         const n0 = cr.sent.length;
         r.out.apply(A(true));
@@ -297,7 +297,7 @@ module.exports = [
         const cr = r.cr(), n0 = cr.sent.length;
         r.out.apply(A(true, { flashMode: 'app' }));
         const sw = cr.sent.slice(n0);
-        assert.ok(sw.filter((m) => m[0] === 'drop').length === 3 && !sw.some((m) => m[0] === 'animate'), JSON.stringify(sw.map((m) => m[0])));
+        assert.ok(sw.filter((m) => m[0] === 'drop').length === 5 && !sw.some((m) => m[0] === 'animate'), JSON.stringify(sw.map((m) => m[0])));
         assert.deepStrictEqual(r.timers.live.map((t) => t.ms), [125]);
         const n1 = cr.sent.length;
         r.out.apply(A(true, { flashMode: 'renderer' }));

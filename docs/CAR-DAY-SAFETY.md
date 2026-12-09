@@ -118,9 +118,10 @@ step below changes nothing permanent: the guard lets go by itself when the car i
 - [ ] **S0. Before installing, read only.** Fault Scanner (installed): read the body module / gateway (BDC) and the
       engine unit (DME) fault memories. Write down 801C16, 8040C6, 8040D2 and 030E43 with their counts and dates.
       **Do not clear them.**
-- [ ] **S1. Install.** Store > Engine Vitals > Update (0.2.1) and Store > Shift Lights > Update (0.4.6). M Track and
+- [ ] **S1. Install.** Store > Engine Vitals > Update (0.2.1) and Store > Shift Lights > Update (0.4.7). M Track and
       Car Logs (if installed) show an update with the same version number: the shared kit changed; updating them is
-      optional. This is a Store session: write down the time. It changes Engine Vitals, Shift Lights and the kit, so
+      optional. Shift Lights 0.4.7 adds car-signal subscriptions only (boost, torque, pedal, lateral g, units; no
+      diagnostic requests), and its HUD gauges default on: their own checks are iDrive-Apps CAR-DAY-SAFETY 0f. This is a Store session: write down the time. It changes Engine Vitals, Shift Lights and the kit, so
       do it as a step of its own in the head-unit sleep bisect (iDrive-Apps `docs/CAR-DAY-SAFETY.md` section S), never
       in the same session as one of its undo steps.
 - [ ] **S2. Parked, ignition on, engine off, Engine Vitals open for 1 minute.** Collect logs. Expect:
