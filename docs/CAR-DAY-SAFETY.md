@@ -120,7 +120,9 @@ step below changes nothing permanent: the guard lets go by itself when the car i
       **Do not clear them.**
 - [ ] **S1. Install.** Store > Engine Vitals > Update (0.2.1) and Store > Shift Lights > Update (0.4.6). M Track and
       Car Logs (if installed) show an update with the same version number: the shared kit changed; updating them is
-      optional. This is a Store session: write down the time.
+      optional. This is a Store session: write down the time. It changes Engine Vitals, Shift Lights and the kit, so
+      do it as a step of its own in the head-unit sleep bisect (iDrive-Apps `docs/CAR-DAY-SAFETY.md` section S), never
+      in the same session as one of its undo steps.
 - [ ] **S2. Parked, ignition on, engine off, Engine Vitals open for 1 minute.** Collect logs. Expect:
       `sleep guard: the head unit FULL_ON_USER_ON` (or another on mode, or its number) and `sleep guard: the car's
       state 7`. No `the car's state` line at all: this car does not send its state to the app, and the guard works on
