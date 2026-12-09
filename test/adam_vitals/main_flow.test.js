@@ -48,7 +48,15 @@ class FakeDids {
         if (v !== null) this.pick.egs = 0;
         return Promise.resolve(v);
     }
-    monitor() { this.sink.reads++; return Promise.resolve(null); }
+    /** misfire counter: sink.misfires = per-cylinder counts (service 06 records), past the last cylinder NRC 31 */
+    monitor(ecu, mid) {
+        this.sink.reads++;
+        const m = this.sink.misfires, i = mid - 0xA2;
+        if (!m) return Promise.resolve(null);
+        if (i >= 0 && i < m.length) return Promise.resolve([{ tid: 0x0C, value: m[i] }]);
+        this.raws.m = { ok: false, why: 'NRC 31 out of range' };
+        return Promise.resolve(null);
+    }
     supported() { this.sink.reads++; return Promise.resolve(null); }
     key(c) { return JSON.stringify(c); }
     monitorKey() { return 'm'; }
@@ -84,15 +92,33 @@ async function start(saved, opts) {
             const cv = new Recorder(w, h, { textScale: 1 }).reset();
             cv.own = kind === 'gpu';
             const text = cv.text.bind(cv);
-            cv.texts = [];
-            cv.text = function (s) { cv.texts.push(String(s)); return text.apply(null, arguments); };
+            cv.texts = []; cv.drawn = [];
+            cv.text = function (s) { cv.texts.push(String(s)); cv.drawn.push([String(s), arguments[3], arguments[4]]); return text.apply(null, arguments); };
             last = cv;
             return cv;
         },
         signals: { watch: (iface, ver, h) => { handlers[iface] = h; return Promise.resolve({ iface, available: true }); } },
     };
+    // o.diag: the real kit diag.js and dids.js on a transport that counts requests (tasu.sent) and answers each one
+    const tasu = { sent: 0, onResp: null };
+    if (o.diag) {
+        Object.assign(ctx.signals, {
+            proxy: () => Promise.resolve({}),
+            on: (p, ev, fn) => { if (ev === 'sendTasuResponse') tasu.onResp = fn; return Promise.resolve(); },
+            onAvailable: (p, fn) => { fn(true); return Promise.resolve(); },
+            call: (p, method, a) => {
+                if (method === 'sendTasuRequest') {
+                    tasu.sent++;
+                    // positive and all zero: 9-byte header, [6] = the unit, sid + 0x40, the request echoed, zeros
+                    const b = [0, 0, 0, 0, 0, 0, a.targetAddress, 0, 0, a.serviceID + 0x40].concat(Array.prototype.slice.call(a.udsData), [0, 0, 0, 0, 0, 0, 0, 0]);
+                    setImmediate(() => tasu.onResp && tasu.onResp({ errorCode: 'NO_ERROR', udsResponse: Buffer.from(b) }));
+                }
+                return Promise.resolve('NO_ERROR');
+            },
+        });
+    }
     let app = null;
-    sink = { reads: 0, egs: [], egsFn: o.egs };
+    sink = { reads: 0, egs: [], egsFn: o.egs, misfires: o.misfires };
     const mine = sink;
     const realResolve = Module._resolveFilename;
     Module._resolveFilename = function (req, parent) {
@@ -102,17 +128,16 @@ async function start(saved, opts) {
     const fake = (file, exp) => { const id = path.join(KIT, file); require.cache[id] = { id, filename: id, loaded: true, exports: exp }; };
     try {
         fake('mgu.js', { run: (a) => { app = a; } });
-        fake('diag.js', { Diag: FakeDiag });
-        fake('dids.js', { DidReader: FakeDids });
+        if (!o.diag) { fake('diag.js', { Diag: FakeDiag }); fake('dids.js', { DidReader: FakeDids }); }
         [MAIN, 'pages.js'].forEach((f) => { delete require.cache[path.resolve(APP, f)]; });
         require(MAIN);
     } finally {
         Module._resolveFilename = realResolve;
-        ['mgu.js', 'diag.js', 'dids.js'].forEach((f) => { delete require.cache[path.join(KIT, f)]; });
+        (o.diag ? ['mgu.js'] : ['mgu.js', 'diag.js', 'dids.js']).forEach((f) => { delete require.cache[path.join(KIT, f)]; });
     }
     await app.start(ctx);
     const r = {
-        lines, clicks, handlers, settings, dataDir, reads: () => mine.reads, egsReads: () => mine.egs,
+        lines, clicks, handlers, settings, dataDir, tasu, reads: () => mine.reads, egsReads: () => mine.egs,
         setEgs: (fn) => { mine.egsFn = fn; },
         use: (k) => { kind = k; },
         temps: (oil, coolant) => handlers[CDS].statusEngineTemperature({ temperatureEngineDrive: coolant + 48, temperatureEngineOilDrive: oil + 48 }),
@@ -417,4 +442,43 @@ module.exports = [
             assert(b.rpm >= 1500 && b.speed > 0 && b.coolant >= 20, 'a clock set back: the start again, not a negative rpm: ' + JSON.stringify([b.rpm, b.speed]));
         });
     }],
+    ['boost from the sport display in the car\'s pressure unit: 0.1 psi a step on a psi car, 0.01 bar (1 kPa) otherwise (upstream #186)', async () => {
+        const VEH = 'de.bmw.infotainment.vehicle.Vehicle';
+        // raw 200: 20.0 psi on a psi car (1.379 bar inside), 2.00 bar on a bar or kPa car, bar scaling with no unit known
+        const cases = [[3, 'us', '20.0', '29.0'], [1, 'us', '29.0', '20.0'], [1, 'metric', '2.00', '1.38'], [2, 'metric', '2.00', '1.38'], [null, 'metric', '2.00', '1.38']];
+        for (const c of cases) {
+            const r = await start({ units: c[1], showWarmup: false, boostSource: 'fes' });
+            if (c[0] !== null) r.handlers[VEH].statusNewCurrentUnitsStatusExt({ unitOfMeasurementAirPressure: c[0], unitOfMeasurementTemperature: 2 });
+            r.rpm(3000); r.torque(300);
+            r.handlers[FES].statusSwitchDriveDynamicSport2({ displayBoostPressure: 200 });
+            await wait(250);
+            await r.clicks.tab(0);
+            const cv = await r.draw();
+            assert(cv.texts.indexOf(c[2]) >= 0, 'unit ' + c[0] + ' ' + c[1] + ': ' + c[2] + ' shown in ' + cv.texts.join(' | '));
+            assert(cv.texts.indexOf(c[3]) < 0, 'unit ' + c[0] + ' ' + c[1] + ': not ' + c[3]);
+            assert.deepStrictEqual(errors(r), []);
+        }
+    }],
+    ['misfire colours: the total normal up to 99, yellow from 100, red from 500; a cylinder marked from 50 (upstream #191)', async () => {
+        const th = themes.theme('m_tricolour'), GO = '#2fd27a';
+        const cases = [[[0, 0, 0, 0, 0, 0], GO], [[5, 0, 0, 0, 0, 0], th.text], [[49, 50, 0, 0, 0, 0], th.text], [[50, 50, 0, 0, 0, 0], th.warn],
+            [[499, 0, 0, 0, 0, 0], th.warn], [[100, 100, 100, 100, 50, 50], th.crit]];
+        for (const c of cases) {
+            const total = c[0].reduce((a, x) => a + x, 0);
+            const r = await start({ showWarmup: false }, { misfires: c[0] });
+            for (let i = 0; i < 40 && !r.lines.some((l) => /^misfire counter: 6 cylinders/.test(l)); i++) await wait(50);
+            await r.clicks.tab(2);
+            const cv = await r.draw();
+            const tot = cv.drawn.filter((x) => x[0] === String(total) && x[1] >= 64);
+            assert.strictEqual(tot.length, 1, total + ' drawn once, big: ' + JSON.stringify(cv.drawn.slice(-20)));
+            assert.strictEqual(tot[0][2], c[1], 'total ' + total + ' colour');
+            c[0].forEach((n) => {
+                const cell = cv.drawn.filter((x) => x[0] === String(n) && x[1] === 34)[0];
+                assert(cell, 'cylinder ' + n + ' drawn');
+                assert.strictEqual(cell[2], n >= 50 ? th.warn : th.text, 'cylinder ' + n + ' marked from 50 only');
+            });
+            assert.deepStrictEqual(errors(r), []);
+        }
+    }],
 ];
+module.exports.harness = { start, wait, errors };

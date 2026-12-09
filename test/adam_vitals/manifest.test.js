@@ -9,7 +9,7 @@ const SPEC = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8'));
 module.exports = [
     ['identity: id, version, loggingId, a title of its own', () => {
         assert.strictEqual(SPEC.id, path.basename(APP));
-        assert.strictEqual(SPEC.version, '0.2.0');
+        assert.strictEqual(SPEC.version, '0.2.1');
         assert.strictEqual(SPEC.loggingId, 'OAD2');
         assert(['M Vitals', 'Warm-Up'].indexOf(SPEC.title) < 0, SPEC.title);
         assert.strictEqual(SPEC.screens[0].title, SPEC.title);
@@ -35,6 +35,13 @@ module.exports = [
         assert.deepStrictEqual([e[0].min, e[0].max], [-40, 160]);
         const id = SPEC.config.dme.egsId;
         assert.deepStrictEqual([id.length, id[0].ecu, id[0].did, id[0].bytes], [1, 0x18, 'F150', 3]);
+    }],
+    ['the sleep guard\'s car state: both VehicleCondition copies, subscribed, optional with a reason (KB-ANY-206)', () => {
+        const v = SPEC.signals['de.bmw.infrastructure.VehicleCondition'];
+        assert(v, 'declared');
+        assert.strictEqual(v.VehicleCondition, 's');
+        assert.strictEqual(v.vehicleConditionNoCrc, 's');
+        assert(typeof v._optional === 'string' && v._optional.length > 20, 'an _optional reason');
     }],
     ['NOTICE credits upstream', () => {
         const n = fs.readFileSync(path.join(APP, 'NOTICE'), 'utf8');

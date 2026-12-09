@@ -97,3 +97,60 @@ The sleep plan these captures serve is section S of the car-day list (iDrive-App
 | systemd names an Accept=yes unix connection `<n>-<pid>-<uid>`, closes a second one, leaves no instance or process after | claudius-vm, systemd 255 (job 12062036 `vm-systemd-proof.txt`) |
 | The idle footprint from the unit files | `test/adam_carlogs/units.test.js` |
 | The car's systemd instance naming, recmgr and the per-connection exit, tm_oap_app reaching the socket, the phone reaching 8473; 0.2.0's files present and readable on the car, debugfs readable, the redaction on real journals, the archive's real size and time | Untested: this section |
+
+## Engine Vitals 0.2.1 sleep guard (adam_vitals, kit `diag.js` + `condition.js`)
+
+What it is: the kit stops every engine and gearbox request (UDS through the body module's gateway) 60 s after the
+head unit says nobody is using it (its power mode off: any `*_USER_OFF` mode, sleep delay, power down) or the car says
+it is locked and left (its state 1 to 3), and sends again as soon as the head unit is on, the ignition is on or someone
+is in the car. With the ignition on or the engine running (state 7 or more) a switched-off screen stops nothing, so an
+auto start-stop stop at a light changes nothing. Ported from upstream idrive7-apps `91a8036` (mgu-store issue 361:
+requests after locking kept another owner's car awake and logged 801C16, 8040D2, 8040C6 and 030E43).
+
+**What to expect.** The 2026-12-09 car log does not point at Engine Vitals for the head unit's cold boots (it ran
+through nine good sleeps, and the head unit goes down 0 to 26 s after the cluster, before the 60 s grace ends). **The
+head unit sleeping again is not expected from this update.** The guard is battery and network hygiene; the proof that
+it works is the log lines in S3, not the head unit sleeping.
+
+Logs: RideTube Plus > Collect logs for Claude (or Car Logs if installed); the app's log is `adam_vitals.log`. Every
+step below changes nothing permanent: the guard lets go by itself when the car is used again.
+
+- [ ] **S0. Before installing, read only.** Fault Scanner (installed): read the body module / gateway (BDC) and the
+      engine unit (DME) fault memories. Write down 801C16, 8040C6, 8040D2 and 030E43 with their counts and dates.
+      **Do not clear them.**
+- [ ] **S1. Install.** Store > Engine Vitals > Update (0.2.1) and Store > Shift Lights > Update (0.4.6). M Track and
+      Car Logs (if installed) show an update with the same version number: the shared kit changed; updating them is
+      optional. This is a Store session: write down the time.
+- [ ] **S2. Parked, ignition on, engine off, Engine Vitals open for 1 minute.** Collect logs. Expect:
+      `sleep guard: the head unit FULL_ON_USER_ON` (or another on mode, or its number) and `sleep guard: the car's
+      state 7`. No `the car's state` line at all: this car does not send its state to the app, and the guard works on
+      the head unit's power mode only. Write it down and go on.
+- [ ] **S3. The controlled proof.** Engine off, ignition off, stay in the car with the door closed. Switch the head
+      unit off with its on/off button. Wait 2 minutes. Switch it on, open Engine Vitals, collect logs. Expect, in order:
+      - `sleep guard: the car's state 5` and `sleep guard: the head unit <a *_USER_OFF mode or its number>`;
+      - about 60 s later: `sleep guard: requests stopped (the head unit is off) so the car can sleep`;
+      - after switching on: `sleep guard: the head unit FULL_ON_USER_ON` and `sleep guard: requests resumed (N held)`
+        with N above 0 (N = requests that were held, not sent);
+      - the engine values come back within about 30 s.
+
+      No OFF line for the head unit: the button does not change the power mode on this car. Note the raw line and
+      skip to S4.
+- [ ] **S4. Drive, with an auto start-stop stop at a light.** Engine Vitals keeps updating through the stop and the
+      restart. Collect logs after the drive: no `requests stopped` line between the start and the end of the drive.
+      A `requests stopped` line while driving: stop using Engine Vitals, collect logs and send them. The car is not
+      affected either way: only Engine Vitals' engine values pause.
+- [ ] **S5. Lock the car and walk away, key out of range, 2 minutes.** Next time, collect logs before driving. Expect
+      `sleep guard: the car's state 1`, `2` or `3`, or an OFF line for the head unit. `requests stopped` may not appear:
+      on this car the head unit goes down before the 60 s grace ends, and then nothing is sent anyway.
+- [ ] **S6. A week later, read only.** Fault Scanner again for the four codes of S0. Clearing them is Adam's call.
+
+**Stop and undo.** Store > Engine Vitals > Remove stops every request it makes. The app's `DISABLE` kill file (its
+path is in the log at start) stops all engine and gearbox reads within 2 s. Going back to 0.2.0 is not offered by the
+Store.
+
+| What | Where proven |
+|---|---|
+| No request 60 s after the head unit is off (state 5) or the car is locked (either state copy); resumes on ignition, head unit on or someone in the car; never with state 7 or more (start-stop stop, screen off while driving); the wall clock set back an hour changes nothing; a car that sends neither signal reads as before | `test/kit/diag_sleep_guard.test.js` (the kit), `test/adam_vitals/sleep_guard.test.js` (Engine Vitals on the real kit link) |
+| The guard removed, never holding, without the ignition exemption, with no grace, or on the wall clock: each fails the checks | `test/kit/diag_sleep_guard_mutant.test.js` |
+| The app starts and subscribes in the emulator | the Engine Vitals emulator sweep (the emulator sends no UDS, so it cannot show requests stopping) |
+| What this car sends for its state and power mode, whether its catalog has `vehicleConditionNoCrc`, the lines above on the car | Untested: this section |
