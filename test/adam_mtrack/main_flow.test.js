@@ -566,7 +566,8 @@ module.exports = [
         r.fake.error('layer', ref, 'refused by the test');
         await until(() => r.lines.some((l) => l === 'WARN cover: build stopped at stage 2 of 4 PANELS: refused: layer: refused by the test'), 2000, 'stopped');
         assert.ok(r.lines.some((l) => /^ERR error in cluster-render: Error: cluster-render refused layer \d+: refused by the test \(stage 2 PANELS\)/.test(l)), 'one error counted');
-        assert.strictEqual(mine(r).length, 0, 'the stopped build\'s layers dropped');
+        // stop() logs the WARN line before its drops reach the socket: wait for them
+        await until(() => mine(r).length === 0, 1000, 'the stopped build\'s layers dropped');
         await r.page(3);
         assert.ok(/Cover build: stopped at stage 2 of 4 PANELS: refused: layer: refused by the test/.test(r.screen()), r.screen());
         assert.ok(/(Cover build|last build) stopped at stage 2 of 4 PANELS/.test(r.screen()), 'the why line names it: ' + r.screen());
