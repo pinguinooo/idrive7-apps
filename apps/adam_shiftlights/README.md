@@ -158,8 +158,9 @@ A step comes on every boost notification and rpm sample, and every 40 ms on its 
 (25 a second); one step counts at most 40 ms of easing, so a value after a quiet spell eases in rather than jumps. It is
 drawn by the effect layer's shader from one uniform with a 1 px anti-aliased leading edge, so a move under a pixel still
 shows. No renderer animation is used (the car's KOMBI does not play them in step). Simulated (`follower_sim.test.js`, a
-0 to 20 psi ramp in 1.5 s): the fill reaches 50 % and 90 % of it 40 / 40 ms after the fed value does at 10 Hz boost
-updates, 70 / 70 ms at 20 Hz, 40 / 40 ms at 5 Hz.
+0 to 20 psi ramp in 1.5 s): the fill reaches 50 % and 90 % of it 60 / 40 ms after the fed value does at 10 Hz boost
+updates, 70 / 70 ms at 20 Hz, 40 / 40 ms at 5 Hz; in the emulator (10 Hz feed) 56 to 79 / 41 to 64 ms, sends at least 40 ms
+apart, never above the fed value.
 
 **HEAT SOAK** means the car pulling power back on a hard pull, as Adam asked: never hot oil or coolant. The car sends no
 "torque limited" flag, and intake air temperature needs the diagnostic link, which this app never uses, so the rule
@@ -317,7 +318,7 @@ the renderer's own guard lines. The car-side steps are CAR-DAY-SAFETY 0e in the 
 |---|---|
 | Two new HUD layers, gauges image (z 3) and gauges fill (z 4), after 0.4.6's three; on by default in Large, Small, Bracket | not by design: the bar and bracket layers are unchanged and made first; with the three Gauges toggles off the renderer gets exactly 0.4.6's ops (test). Car check 0f step 1 starts with them off |
 | Renderer memory: the gauges image 139 x 140 at 110 % (77,840 bytes), 151 x 152 at 120 % (91,808); the fill holds no pixels | the bracket image is 465 x 131 (243,660 bytes) at 110 %, so the HUD's image memory grows about a third |
-| Messages: the fill's `u_st` only when boost or oil changes, at most 25 a second, skipped while the socket is backed up; the mark one pixels op on its box per change | more traffic on a pull than 0.4.6's (measured in the emulator, see below); never an animation |
+| Messages: the fill's `u_st` only when boost or oil changes, at most 25 a second, skipped while the socket is backed up; the mark one pixels op on its box per change | more traffic on a pull: in the emulator the same fed pull sent 16.3 messages a second with the gauges off (0.4.6's count) and 32.5 with them on (the gauge fill 16.3); a mark change is one frame of 10,500 bytes at 110 %; never an animation |
 | New optional signals (FES torque and boost, the pedal, CDS2 lateral g, the car's units) | no: subscriptions only, optional, the installer drops what is missing |
 | The output path (`geom.layersFor`), the client and the target names | unchanged for 0.4.6's layers |
 
