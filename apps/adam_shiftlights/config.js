@@ -134,7 +134,7 @@ module.exports = Object.freeze({
         rpmMax: 6500,
         runRpm: 300,            // the engine runs at or above this (under it: stopped, or an auto start-stop stop)
         gearMin: 2,             // 2nd gear and up [U]
-        kmhMin: 15,             // km/h, at or above [U]
+        kmhMin: 15,             // speed at or above this (kmh, the car's own unit; 9 mph) [U]
         warmOilC: 90,           // oil at or above this (194 F): warm, so a cold engine's own limits never count [U]
         latGMax: 0.35,          // |lateral g| at or under this when the car sends it (a corner, DSC) [U]
         ratioTol: 0.1,          // rpm / speed within this share of the stretch's start (a shift, wheelspin; speed lags rpm) [U]

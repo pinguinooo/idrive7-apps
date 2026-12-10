@@ -76,8 +76,10 @@ function stepper(cv, t, controls, value, x, y, enabled, act) {
 function drawRow(cv, t, r, x, y, w, act, h) {
     const rh = h || ROW_H, d = rh - ROW_H;      // a short row (the HUD page has eight) lifts its text by d
     cv.roundRect(x, y, w, rh, 14, withAlpha('#ffffff', 0.05));
-    txt(cv, r.label, x + 24, y + 28 + Math.round(d / 2), 24, r.enabled ? t.text : t.dim);
-    txt(cv, r.desc, x + 24, y + 51 + d, 18, t.dim);
+    // the eight-row HUD page (48 px rows, 0.4.7): a 22 px label 1 px higher and the line 2 px lower, so they never touch
+    const tight = rh < 54 ? 1 : 0;
+    txt(cv, r.label, x + 24, y + 28 + Math.round(d / 2) - tight, tight ? 22 : 24, r.enabled ? t.text : t.dim);
+    txt(cv, r.desc, x + 24, y + 51 + d + 2 * tight, 18, t.dim);
     control(cv, t, r, x + w - 18, y + rh / 2, act);
     if (r.kind === 'toggle' && r.enabled && cv.own) cv.target(x, y, w, rh, act(r.controls[0].writes), r.controls[0].key, 14);
 }
