@@ -40,7 +40,7 @@ class FakeCar {
             Object.keys(this.extra).forEach((iface) => ctx.signals.watch(iface, '1', this.extra[iface], ctx.log));
         }
     }
-    onSample(fn) { this.emit = fn; }
+    onSample(fn, reset) { this.emit = fn; this.reset = reset; }
     mode(v) { this.extra[FES].statusFESVehicleDynamicSwitchHMI({ actualValueModeDrivingExperience: v }); }
     /** The car's day / night as the binding hands it over (seen on a G05: the enum's name) */
     dayNight(v) { this.extra[VEHICLE].statusDayNightChangeOver({ dayNightChangeOver: v }); }
@@ -147,6 +147,23 @@ function fakeClock() {
     let off = 0;
     Date.now = () => realNow() + off;
     return { add: (ms) => { off += ms; }, restore: () => { Date.now = realNow; } };
+}
+
+/**
+ * 0.4.7: the heat-soak drive (a pull in 3rd at full pedal, a cruise in 6th) fed to r.car, each sample hr.add(100) on;
+ * learn() = the pedal at 100 % and three normal pulls, so every band has its reference.
+ */
+function soakRig(r, hr) {
+    const TQ = (rpm) => (rpm < 5000 ? 500 : 500 * 5000 / rpm);
+    const pull = (k) => { const out = []; for (let rpm = 3000; rpm <= 5500; rpm += 80) out.push({ rpm, torque: TQ(rpm) * k, speed: rpm / 51, gear: 3, oil: 105 }); return out; };
+    const cruise = () => Array.from({ length: 50 }, () => ({ rpm: 2000, torque: 120, speed: 74, gear: 6, oil: 105 }));
+    // the speed changes on every sample (a fresh speed); exact: false keeps it as given (a speed that froze)
+    const feed = async (list, exact) => { for (const x of list) { hr.add(100); r.car.emit(Object.assign({}, x, { speed: exact ? x.speed : x.speed + Math.random() * 1e-6 }), Date.now()); } await wait(20); };
+    const learn = async () => {
+        r.car.extra[PEDAL].AngleAcceleratorPedal({ actualValueAngleAcceleratorPedal: 4000 });   // 100 %
+        for (let i = 0; i < 3; i++) { await feed(pull(1)); await feed(cruise()); }
+    };
+    return { TQ, pull, cruise, feed, learn };
 }
 
 module.exports = [
@@ -664,18 +681,18 @@ module.exports = [
             r.sample(3000);
             await until(() => r.layers().length === 5, 3000, 'layers');
             const img = r.layers().filter((m) => m.kind === 'image' && m.z === 3)[0];
-            r.car.extra[PEDAL].AngleAcceleratorPedal({ actualValueAngleAcceleratorPedal: 4000 });   // 100 %
-            const TQ = (rpm) => (rpm < 5000 ? 500 : 500 * 5000 / rpm);
-            const pull = (k) => { const out = []; for (let rpm = 3000; rpm <= 5500; rpm += 80) out.push({ rpm, torque: TQ(rpm) * k, speed: rpm / 51, gear: 3, oil: 105 }); return out; };
-            const cruise = () => Array.from({ length: 50 }, () => ({ rpm: 2000, torque: 120, speed: 74, gear: 6, oil: 105 }));
-            const feed = async (list) => { for (const x of list) { hr.add(100); r.car.emit(Object.assign({}, x, { speed: x.speed + Math.random() * 1e-6 }), Date.now()); } await wait(20); };
-            for (let i = 0; i < 3; i++) { await feed(pull(1)); await feed(cruise()); }
+            const { TQ, pull, cruise, feed, learn } = soakRig(r, hr);
+            await learn();
             assert.ok(!r.lines.some((l) => /^heat soak:/.test(l)), 'normal pulls never fire');
             const f0 = r.msgs.filter((m) => m.op === 'frame' && m.ref === img.ref && m.conn === img.conn).length;
             await feed(pull(0.78));
             const on = r.lines.filter((l) => /^heat soak: on/.test(l));
             assert.strictEqual(on.length, 1, r.lines.join('\n'));
             assert.ok(/^heat soak: on \(power pull-back: torque \d+ of \d+ lb-ft \(7\d %\), boost \? of \? psi, gear 3, \d+ rpm, pedal 100 %, oil 221 F, held 2\.0 s\)$/.test(on[0]), on[0]);
+            // the numbers in lb-ft (the car's Nm x 0.737562): it fires in the 5000 band, whose reference holds the 500 Nm carried
+            // in from below; the sag pull's smoothed torque lies between 0.78 x TQ(rpm) and 390 Nm
+            const lb = /torque (\d+) of (\d+) lb-ft.* (\d+) rpm/.exec(on[0]), F = 0.737562;
+            assert.ok(Math.abs(lb[2] - 500 * F) <= 4 && lb[1] >= 0.78 * TQ(+lb[3]) * F - 4 && lb[1] <= 390 * F + 4, on[0]);
             await until(() => r.msgs.filter((m) => m.op === 'frame' && m.ref === img.ref && m.conn === img.conn).length === f0 + 1, 3000, 'the mark drawn');
             const fr = r.msgs.filter((m) => m.op === 'frame' && m.ref === img.ref && m.conn === img.conn).pop();
             assert.strictEqual(fr.rects.length, 1, 'one rect: the mark box');
@@ -738,6 +755,95 @@ module.exports = [
         assert.deepStrictEqual(r.layers().map((m) => m.z), [2, 0, 1], '0.4.6: slats, bracket image, fill');
         r.settings.set('hudSoak', true);
         await until(() => r.layers().length === 4 && r.layers().some((m) => m.kind === 'image' && m.z === 3), 3000, 'the mark\'s image alone');
+        await r.done();
+    }],
+    ['0.4.7 a speed that stopped changing for over speedStaleMs counts as no speed: the same sagging stretch fires only with a fresh speed', async () => {
+        const hr = fakeHr(), clk = fakeClock();
+        let r = null;
+        try {
+            r = await start({ _settingsV: 4, hudOn: true });
+            r.sample(3000);
+            await until(() => r.layers().length === 5, 3000, 'layers');
+            const { cruise, feed, learn } = soakRig(r, hr);
+            await learn();
+            // a steady 4000 rpm in 3rd: the speed is the same on every sample (the car notifies a speed only when it changes)
+            const seg = (k) => Array.from({ length: 40 }, () => ({ rpm: 4000, torque: 500 * k, speed: 4000 / 51, gear: 3, oil: 105 }));
+            const s0 = seg(0.78);
+            await feed(s0.slice(0, 1), true);             // the speed changes here (speedAt)
+            clk.add(cfg.heatSoak.speedStaleMs + 500);
+            await feed(s0.slice(1), true);
+            assert.ok(!r.lines.some((l) => /^heat soak: on/.test(l)), 'a stale speed never fires: ' + r.lines.join('\n'));
+            await feed(cruise());
+            await feed(seg(0.78), true);                  // control: the same stretch with its speed fresh fires
+            assert.strictEqual(r.lines.filter((l) => /^heat soak: on/.test(l)).length, 1, r.lines.join('\n'));
+        } finally { hr.restore(); clk.restore(); }
+        assert.ok(!r.lines.some((l) => /^ERR/.test(l)), r.lines.join('\n'));
+        await r.done();
+    }],
+    ['0.4.7 a head unit asleep past offResetMs (the monotonic clock stopped) forgets heat soak: the next sample clears the mark; a shorter sleep keeps it', async () => {
+        const hr = fakeHr(), clk = fakeClock();
+        let r = null;
+        try {
+            // wakeGapMs at its 600 s cap: the short sleep below is no wake, so the mark is judged on the same layer
+            r = await start({ _settingsV: 4, hudOn: true }, undefined, undefined, undefined, { hudCheck: { wakeGapMs: 600000 } });
+            r.sample(3000);
+            await until(() => r.layers().length === 5, 3000, 'layers');
+            const img = r.layers().filter((m) => m.kind === 'image' && m.z === 3)[0];
+            const frames = () => r.msgs.filter((m) => m.op === 'frame' && m.ref === img.ref && m.conn === img.conn).length;
+            const { pull, cruise, feed, learn } = soakRig(r, hr);
+            await learn();
+            const f0 = frames();
+            await feed(pull(0.78));
+            await until(() => frames() === f0 + 1, 3000, 'the mark drawn');
+            // asleep under offResetMs: the wall clock jumps, the monotonic one does not move; the mark stays
+            clk.add(cfg.heatSoak.offResetMs - 60000);
+            r.car.emit(cruise()[0], Date.now());
+            await wait(1200);
+            assert.strictEqual(frames(), f0 + 1, 'kept after a short sleep');
+            assert.ok(!r.lines.some((l) => /^hud check: wake/.test(l)), 'no wake rebuild yet');
+            // asleep past it: the first sample after it (before any tick) forgets the references and clears the mark
+            clk.add(cfg.heatSoak.offResetMs + 1000);
+            r.car.emit(cruise()[0], Date.now());
+            await until(() => frames() === f0 + 2, 3000, 'the mark gone after the long sleep');
+        } finally { hr.restore(); clk.restore(); }
+        assert.ok(!r.lines.some((l) => /^ERR/.test(l)), r.lines.join('\n'));
+        await r.done();
+    }],
+    ['0.4.7 a pedal value out of the scale\'s range (110 %) is no pedal: a sagging pull never fires; back at 100 % it does; the raw value is still logged', async () => {
+        const hr = fakeHr();
+        let r = null;
+        try {
+            r = await start({ _settingsV: 4, hudOn: true });
+            r.sample(3000);
+            await until(() => r.layers().length === 5, 3000, 'layers');
+            const { pull, cruise, feed, learn } = soakRig(r, hr);
+            await learn();
+            r.car.extra[PEDAL].AngleAcceleratorPedal({ actualValueAngleAcceleratorPedal: 4400 });   // 110 %, over scaling.pedal.max
+            await feed(pull(0.78));
+            assert.ok(!r.lines.some((l) => /^heat soak: on/.test(l)), 'out of range never fires: ' + r.lines.join('\n'));
+            assert.ok(r.lines.some((l) => l === 'pedal: raw 4400'), r.lines.join('\n'));
+            r.car.extra[PEDAL].AngleAcceleratorPedal({ actualValueAngleAcceleratorPedal: 4000 });
+            await feed(cruise());
+            await feed(pull(0.78));
+            assert.strictEqual(r.lines.filter((l) => /^heat soak: on/.test(l)).length, 1, r.lines.join('\n'));
+        } finally { hr.restore(); }
+        assert.ok(!r.lines.some((l) => /^ERR/.test(l)), r.lines.join('\n'));
+        await r.done();
+    }],
+    ['0.4.7 a source switch (live <-> demo) starts a fresh boost follower: the next value lands at once, no eased steps from the old one', async () => {
+        const r = await start({ _settingsV: 4, hudOn: true });
+        r.sample(3000);
+        await until(() => r.layers().length === 5, 3000, 'layers');
+        r.car.extra[VEHICLE].statusNewCurrentUnitsStatusExt({ unitOfMeasurementAirPressure: 3, unitOfMeasurementTemperature: 2 });
+        r.car.extra[FES].statusSwitchDriveDynamicSport2({ displayBoostPressure: 200 });
+        await until(() => { const v = gaugeSt(r).pop(); return v && Math.abs(v[0] - 20 / 30) < 0.003; }, 3000, '20 psi');
+        r.car.reset();
+        const n0 = gaugeSt(r).length;
+        r.car.extra[FES].statusSwitchDriveDynamicSport2({ displayBoostPressure: 50 });
+        await until(() => { const v = gaugeSt(r).pop(); return v && Math.abs(v[0] - 5 / 30) < 0.003; }, 3000, '5 psi');
+        const steps = gaugeSt(r).slice(n0).map((v) => v[0]);
+        steps.forEach((v) => assert.ok(Math.abs(v - 5 / 30) < 0.003, 'snapped, not eased: ' + steps));
+        assert.ok(!r.lines.some((l) => /^ERR/.test(l)), r.lines.join('\n'));
         await r.done();
     }],
 ];

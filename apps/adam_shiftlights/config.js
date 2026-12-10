@@ -154,7 +154,7 @@ module.exports = Object.freeze({
     },
     // 0.4.7: the boost gauge's fill follows the boost smoothly (logic.makeFollower, sent as the gauge layer's u_st)
     boostBar: {
-        tauMs: 50,              // the fill's time constant: at 40 ms steps it trails a steady rise by about 33 ms
+        tauMs: 50,              // the fill's time constant: it trails a steady rise by about 40 to 70 ms in the emulator (README)
         snap: 0.005,            // within this share of the bar (0.15 psi) the fill jumps to the value
         minStepMs: 40,          // a new fill value at most this often (25 a second)
     },
