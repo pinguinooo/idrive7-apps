@@ -121,14 +121,25 @@ module.exports = [
         assert.deepStrictEqual([r.out.status().layers, r.out.status().targets, r.out.status().link], [{}, {}, 'none']);
         await r.done();
     }],
-    ['the HUD bar shows its unlit slats at idle (u_st.w < 0); the cluster bars only once lit (w > 0)', async () => {
-        const r = rig();
-        r.out.apply(A('both', 'large', 'bar', S(0), { rpm: 800 }));
-        await until(() => r.ops('layer').length === 2 && r.ops('uniform').filter((m) => m.name === 'u_st').length === 2, 3000, 'layers');
-        const st = {};
-        r.ops('uniform').filter((m) => m.name === 'u_st').forEach((m) => { st[r.ops('layer').filter((l) => l.ref === m.ref)[0].target] = m.v; });
-        assert.deepStrictEqual(st, { map: '0 0 1 0.2', hud: '0 0 1 ' + (-cfg.hudStyles.bar.dim) });
-        await r.done();
+    ['the HUD bar\'s unlit slats are invisible (u_st.w 0) at idle and while lower slats are lit, Bar only, Large and Small; the cluster on map keeps dim 0.2', async () => {
+        for (const h of ['bar', 'large', 'classic']) {
+            const r = rig();
+            const nHud = h === 'bar' ? 1 : 3;
+            const newest = () => {   // the newest u_st of each target's slats layer
+                const st = {}, slats = r.out.status().proof.layers.filter((l) => l.role === 'slats');
+                r.ops('uniform').filter((m) => m.name === 'u_st').forEach((m) => {
+                    slats.filter((l) => l.ref === m.ref).forEach((l) => { st[l.target] = m.v; });
+                });
+                return st;
+            };
+            r.out.apply(A('both', 'large', h, S(0), { rpm: 800 }));
+            await until(() => r.ops('layer').length === 1 + nHud && newest().map && newest().hud, 3000, h + ' layers');
+            assert.deepStrictEqual(newest(), { map: '0 0 1 0.2', hud: '0 0 1 0' }, h + ' idle');
+            r.out.apply(A('both', 'large', h, S(3), { rpm: 6400 }));
+            await until(() => newest().hud.split(' ')[0] === '3' && newest().map.split(' ')[0] === '3', 3000, h + ' lit 3');
+            assert.deepStrictEqual(newest(), { map: '3 0 1 0.2', hud: '3 0 1 0' }, h + ' 3 lit');
+            await r.done();
+        }
     }],
     ['a live style change drops the old layers and makes the new ones on the same connection', async () => {
         const r = rig();

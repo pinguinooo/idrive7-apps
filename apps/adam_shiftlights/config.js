@@ -84,12 +84,13 @@ module.exports = Object.freeze({
     },
     hudStyles: {                // on the 800x480 HUD scene, centred on x 400 (moved to hud.centerX when drawn)
         // 0.4.3 (Adam: "i want it to look the same it looks on the IC"): the cluster's Large M slats (palette, 10 a side,
-        // mirrored lean, centre gap, dim) with every length x 0.9: the largest scale that keeps the bar inside the visible
+        // mirrored lean, centre gap) with every length x 0.9: the largest scale that keeps the bar inside the visible
         // box at every size step with the default 60 px down (at 120 % its top is at y 91.4). Its base stays 8 px over the
         // bracket (y 144). glow stays 13 (the cluster's is 30): more would cover the bracket under it.
-        // idle: the unlit slats always show at dim (an idle car shows the bar, not nothing)
+        // dim 0 (0.4.7, Adam: "not show them until that light turns on for rpm"): an unlit slat is not drawn, so a slat
+        // shows only once the rpm lights it; HUD black is see-through, so at idle the glass shows the bracket and nothing else
         bar: { palette: 'aaaaaaaacc', reds: 2, fill: 'inward', lean: 'mirror', perSide: 10, slat: 14.04, pitch: 16.74, inner: 32.4,
-            centre: 0, h: 74.52, shear: 26.829, cx: 400, cy: 106.74, glow: 13, dim: 0.2, idle: true },   // 394 x 75 at 203,69
+            centre: 0, h: 74.52, shear: 26.829, cx: 400, cy: 106.74, glow: 13, dim: 0 },   // 394 x 75 at 203,69
         // shortcut: no style draws these in-bracket cells since 0.4.2 (Small was them); pad still sizes the bracket's rect
         // and FS_BRACKET keeps its cell code unused, so the GPU program the car compiled is unchanged. Drop both with
         // the next FS_BRACKET change. gap = share of a cell, pad = u past the bar

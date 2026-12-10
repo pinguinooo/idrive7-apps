@@ -23,7 +23,8 @@ likely cause is cluster-render's mapping guard (0.4.0 to 0.5.11; 0.5.12 removed 
 whole status text goes to the log (see Check tab: Renderer guard).
 0.4.6: cluster-render 0.5.12 and later have no mapping guard (the car runs 0.9.1), so the Renderer guard row says so
 when the status has no guard line.
-0.4.7: boost and oil gauges and a HEAT SOAK mark on the HUD (see Boost, oil and heat soak). Built and checked in tests
+0.4.7: boost and oil gauges and a HEAT SOAK mark on the HUD (see Boost, oil and heat soak); the HUD bar's unlit slats
+are no longer drawn, so nothing faint shows at idle. Built and checked in tests
 and the emulator only: whether the HUD draws at all on the car, the pedal signal, the boost unit and rate, and the look
 on the glass are car-day checks (CAR-DAY-SAFETY 0f in the iDrive-Apps repo).
 Read the Safety section before you install it.
@@ -126,8 +127,10 @@ Since 0.4.3 the HUD's shift bar is the cluster's Large M slats: 10 slats a side 
 red, a gap in the middle, the same colours, and at the shift point the whole shape red and flashing. It is drawn at 90 %
 of the cluster's pixel size (394 x 75 px at 100 %), the largest that stays inside the HUD's visible area at every size
 with the default 60 px down. What still differs from the cluster: the glow is 13 px, not 30 (more would spill over the
-rev bracket 8 px under it); the unlit slats show dimly at idle (the cluster shows them only once one is lit); the HUD
-also has the rev bracket and gear; and on the HUD black is see-through. Before 0.4.3 the HUD bar was BMW's own HUD
+rev bracket 8 px under it); on the HUD an unlit slat is not drawn at all (0.4.7; the cluster shows unlit slats dim once
+one is lit), so at idle the glass shows none of the bar and the slats appear one by one as the rpm reaches them (Bar
+only shows nothing at all at idle; the Check tab still says whether the renderer drew it); the HUD also has the rev
+bracket and gear; and on the HUD black is see-through. Before 0.4.3 the HUD bar was BMW's own HUD
 design: 15 slats all leaning one way, yellow, orange and a red centre.
 
 ### Boost, oil and heat soak (0.4.7)
@@ -305,7 +308,7 @@ the renderer's own guard lines. The car-side steps are CAR-DAY-SAFETY 0e in the 
 
 | Change | Could it blank the HUD? |
 |---|---|
-| Night dim Auto became the default (`nightDim` 0.35): at night the bracket at 35 %, idle slats at 0.2 x 0.35 | dimmer, not blank; the Check tab shows the brightness in use |
+| Night dim Auto became the default (`nightDim` 0.35): at night the lit slats and the bracket at 35 % (0.4.7: unlit HUD slats are not drawn) | dimmer, not blank; the Check tab shows the brightness in use |
 | HUD bar geometry: the cluster's M slats x 0.9 (394 x 75 at 203,69) | no: inside the visible box at every size (tests) |
 | `migrateSettings` v4 moves an old default size and move once | no: size and moves only |
 | New optional signal `Vehicle.statusDayNightChangeOver` | no: optional, the installer drops it where it is missing |
@@ -320,6 +323,7 @@ the renderer's own guard lines. The car-side steps are CAR-DAY-SAFETY 0e in the 
 | Renderer memory: the gauges image 139 x 140 at 110 % (77,840 bytes), 151 x 152 at 120 % (91,808); the fill holds no pixels | the bracket image is 465 x 131 (243,660 bytes) at 110 %, so the HUD's image memory grows about a third |
 | Messages: the fill's `u_st` only when boost or oil changes, at most 25 a second, skipped while the socket is backed up; the mark one pixels op on its box per change | more traffic on a pull: in the emulator the same fed pull sent 16.3 messages a second with the gauges off (0.4.6's count) and 32.5 with them on (the gauge fill 16.3); a mark change is one frame of 10,500 bytes at 110 %; never an animation |
 | New optional signals (FES torque and boost, the pedal, CDS2 lateral g, the car's units) | no: subscriptions only, optional, the installer drops what is missing |
+| The HUD bar's unlit slats are no longer drawn (`hudStyles.bar` dim 0, Adam: "not show them until that light turns on for rpm") | no: the bar layer is still made and mapped; Large, Small and Bracket show the bracket at idle, Bar only shows nothing until the first light |
 | The output path (`geom.layersFor`), the client and the target names | unchanged for 0.4.6's layers |
 
 M Track Cluster draws on `panel`, which shares the HUD's scene id. If its Cover is on, the HUD cannot show. Turn the

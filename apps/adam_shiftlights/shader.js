@@ -170,7 +170,7 @@ const FS_GAUGE = [
 const rgb = (hex) => [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) / 255 * 10000) / 10000);
 const r2 = (v) => Math.round(v * 100) / 100;
 
-/** u_st.w for a slat style: its dim alpha, negative for an `idle` style (the unlit slats show at idle too). */
+/** u_st.w for a slat style: its dim alpha, negative for an `idle` style (the unlit slats show at idle too; no style sets `idle` since 0.4.7). */
 const unlitAlpha = (st) => (st.idle ? -st.dim : st.dim);
 
 /** The static uniforms of a slats layer (geom.layersFor spec): [[name, values, opts]], for ClusterRender.uniform. */

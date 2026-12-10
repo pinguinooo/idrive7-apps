@@ -42,9 +42,10 @@ module.exports = [
         // 0.4.3: the HUD bar is the cluster's Large M slats design (Adam: "look the same it looks on the IC") at 0.9 of its size,
         // centred on x 400, its base 8 px over the bracket (y 144); only the glow stays the HUD's own (13 px)
         const H = cfg.hudStyles.bar, C = cfg.clusterStyles.large;
-        ['palette', 'reds', 'fill', 'lean', 'perSide', 'centre', 'dim'].forEach((k) => assert.strictEqual(H[k], C[k], 'hud ' + k));
+        ['palette', 'reds', 'fill', 'lean', 'perSide', 'centre'].forEach((k) => assert.strictEqual(H[k], C[k], 'hud ' + k));
         ['slat', 'pitch', 'inner', 'h', 'shear'].forEach((k) => near(H[k], C[k] * 0.9, 1e-9, 'hud ' + k + ' = 0.9 x the cluster\'s'));
-        assert.deepStrictEqual([H.cx, H.cy + H.h / 2, H.glow, H.idle], [400, 144, 13, true]);
+        // 0.4.7 (Adam: "not show them until that light turns on for rpm"): dim 0, no idle: an unlit HUD slat is not drawn
+        assert.deepStrictEqual([H.cx, H.cy + H.h / 2, H.glow, H.dim, H.idle], [400, 144, 13, 0, undefined]);
         const s = bar('stock'), xs = (side) => s.polys.filter((p) => (p.pts[0][0] < 960) === (side < 0)).map((p) => p.pts.map((q) => q[0]));
         const span = (a) => [Math.min.apply(null, [].concat.apply([], a)), Math.max.apply(null, [].concat.apply([], a))];
         span(xs(-1)).forEach((v, i) => near(v, [714.7, 805.3][i], 0.05, 'stock left'));
@@ -162,14 +163,14 @@ module.exports = [
     ['Bar only: exactly one slats layer, no bracket, no gear', () => {
         const sp = hudSpecs('bar');
         assert.deepStrictEqual(sp.map((s) => s.role), ['slats']);
-        assert.ok(sp[0].geom.style.idle, 'the HUD bar shows at idle');
+        assert.ok(sp[0].geom.style.dim === 0 && !sp[0].geom.style.idle, 'Bar only: unlit slats not drawn');
     }],
     ['large vs small: the bracket does not move (same rect, origin, gear); small is the same slat bar at 70 %, no cells', () => {
         const lg = hudSpecs('large'), sm = hudSpecs('classic');
         const br = (sp) => sp.filter((s) => s.role === 'bracketImg')[0].geom;
         assert.deepStrictEqual([br(lg).rect, br(lg).origin, br(lg).gear], [br(sm).rect, br(sm).origin, br(sm).gear]);
         assert.deepStrictEqual([lg.map((s) => s.role), sm.map((s) => s.role)], [['slats', 'bracketImg', 'bracketFill'], ['slats', 'bracketImg', 'bracketFill']]);
-        assert.deepStrictEqual([sm[0].geom.style.palette, sm[0].geom.style.idle], [cfg.hudStyles.bar.palette, true], 'the HUD bar\'s slats, unlit ones showing at idle');
+        assert.deepStrictEqual([sm[0].geom.style.palette, sm[0].geom.style.dim, sm[0].geom.style.idle], [cfg.hudStyles.bar.palette, 0, undefined], 'the HUD bar\'s slats, unlit ones not drawn');
         near(sm[0].geom.dims.h, lg[0].geom.dims.h * 0.7, 1e-9, 'small bar height');
         assert.ok(sm.concat(lg).every((s) => s.cells === undefined && s.flash === undefined), 'no cells, no per-style flash flag');
     }],
@@ -254,5 +255,18 @@ module.exports = [
             assert.ok(gi.w * gi.h * 4 <= 160 * 1024 && gi.w * gi.h < bi.w * bi.h, size + ': ' + gi.w + 'x' + gi.h);
             if (size === 120) assert.strictEqual(gi.w * gi.h * 4, 91808);
         });
+    }],
+    ['cluster styles unchanged by 0.4.7 (only the HUD bar stops drawing unlit slats): dim 0.2 / 0.13 / 0 / 0, no idle', () => {
+        assert.deepStrictEqual(cfg.clusterStyles, {
+            large: { palette: 'aaaaaaaacc', reds: 2, fill: 'inward', lean: 'mirror', perSide: 10, slat: 15.6, pitch: 18.6, inner: 36,
+                centre: 0, h: 82.8, shear: 29.81, cx: 960, cy: 175, glow: 30, dim: 0.2 },
+            classic: { palette: 'AAAAAAAACC', reds: 2, fill: 'inward', lean: 'mirror', perSide: 10, slat: 15, pitch: 18, inner: 30,
+                centre: 0, h: 46, shear: 22.08, cx: 960, cy: 175, glow: 0, dim: 0.13 },
+            row: { palette: 'yyyoor', reds: 1, fill: 'inward', lean: 'none', perSide: 6, slat: 25, pitch: 29, inner: 2,
+                centre: 0, h: 22, shear: 0, cx: 960, cy: 170, glow: 0, dim: 0 },
+            stock: { palette: 'yoC', reds: 1, fill: 'inward', lean: 'mirror', stage: true, perSide: 1, slat: 40, pitch: 40, inner: 205.3,
+                centre: 0, h: 92, shear: 50.6, cx: 960, cy: 185, glow: 14, dim: 0 },
+        });
+        assert.deepStrictEqual(L.DEFAULTS.clusterStyles, cfg.clusterStyles, 'logic.js DEFAULTS match config.js');
     }],
 ];
