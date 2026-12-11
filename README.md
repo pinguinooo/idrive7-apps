@@ -56,7 +56,7 @@ entry in `mgu-repo.json`. The syntax check and the tests find it by listing `app
 | `tools/check.sh` | the self-check: Node 8 syntax of the kit and every app, then all tests |
 | `tools/store-content.js` | which apps the car will show as updated between two commits: `node tools/store-content.js origin/main HEAD` before a push |
 | `tools/car-logs.sh` | read-only evidence from the car (cluster-render's status and log, the apps' logs and settings) into a folder and a .tar.gz; changes nothing on the car |
-| `kit/` | the build kit from upstream idrive7-apps, with one added line in `kit/tools/build.py` (an app.json `"mguAppStartType"` goes to the package's `package.json`) |
+| `kit/` | the build kit from upstream idrive7-apps, with the modifications `kit/NOTICE` lists: in `kit/tools/build.py` an app.json `"mguAppStartType"` goes to the package's `package.json` and what the head unit's interface catalog lacks is left out; in `kit/runtime` the sleep guard and a few fixes |
 | `mgu-repo.json` | what the Store reads: one `components` entry per app (its folder, `requires` the tools it needs, `build.shared` the files besides its folder its build reads, so an install downloads only those) and per tool in `native/`. On the car an app with an unchanged version still shows an update when its folder, its entry or those shared files change, so each app has its own entry (no `apps/*` pattern, whose one entry is every app's) and shares only the kit files its build reads |
 | `docs/` | how to add an app |
 
@@ -79,7 +79,7 @@ The apps' own code is MIT (`LICENSE`), except `apps/ridetube_plus`: a modified R
 `native/`: RideTube's service (GPL-3.0-or-later) and Node.js 22 (MIT, its `LICENSE` beside it), whose sources and
 builds `apps/ridetube_plus/NOTICE` names. `apps/adam_carlogs` and its helper `native/adam-carlogs-d` are
 GPL-3.0-or-later too: they carry copies of RideTube Plus's code (`apps/adam_carlogs/NOTICE`). `kit/` is part of
-[idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps), MIT (`kit/LICENSE`, `kit/NOTICE`), unmodified
-but for one line in `kit/tools/build.py` that copies app.json's `"mguAppStartType"` into `package.json`.
+[idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps), MIT (`kit/LICENSE`, `kit/NOTICE`), with the
+modifications `kit/NOTICE` lists (`kit/tools/build.py` and a few `kit/runtime` files).
 Third-party files inside an app carry their own notice in that app's folder (for example
 `apps/adam_shiftlights/NOTICE`). No BMW code or SDK is in this repo.
