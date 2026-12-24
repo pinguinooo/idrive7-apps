@@ -83,3 +83,7 @@ GPL-3.0-or-later too: they carry copies of RideTube Plus's code (`apps/adam_carl
 modifications `kit/NOTICE` lists (`kit/tools/build.py` and a few `kit/runtime` files).
 Third-party files inside an app carry their own notice in that app's folder (for example
 `apps/adam_shiftlights/NOTICE`). No BMW code or SDK is in this repo.
+
+## Support
+
+If this is useful to you, you can [buy me a coffee](https://buymeacoffee.com/a9am).
